@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SafeOne · Console do analista</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 7v8c0 7.5 5.1 13.4 12 15 6.9-1.6 12-7.5 12-15V7z' fill='%230f62fe'/%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 4 7v8c0 7.5 5.1 13.4 12 15 6.9-1.6 12-7.5 12-15V7z"/><path class="brand-check" d="m10.5 16 4 4 7-8"/></svg>
+      <div>
+        <div class="brand-name">SafeOne</div>
+        <div class="brand-sub">Console do analista de fraudes</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn btn-ghost-inverse" id="chat-fab" type="button" aria-haspopup="dialog">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 4.5h13v9h-8l-5 3.5z"/></svg>
+        <span>Conversar com o SafeOne</span>
+      </button>
+      <span class="pill pill-muted" title="Os dados são sintéticos e recriados a cada consulta. Decisões valem só para esta sessão.">Dados sintéticos · simulação</span>
+      <button class="btn btn-ghost-inverse" id="btn-scan" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6M16.5 3.5v3.6h-3.6"/></svg>
+        Nova varredura
+      </button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="kpis" aria-label="Resumo da varredura" id="kpis">
+      <div class="kpi skeleton"></div><div class="kpi skeleton"></div><div class="kpi skeleton"></div><div class="kpi skeleton"></div>
+    </section>
+
+    <aside class="queue" aria-label="Fila de casos">
+      <div class="queue-head">
+        <h2>Fila de casos</h2>
+        <span class="muted small" id="scan-time"></span>
+      </div>
+      <ol class="case-list" id="case-list"></ol>
+
+      <form class="lookup" id="lookup" autocomplete="off">
+        <label for="lookup-input">Avaliar outra conta</label>
+        <div class="lookup-row">
+          <input id="lookup-input" name="account" placeholder="ACC-900010" inputmode="text" spellcheck="false" maxlength="10">
+          <button class="btn btn-secondary" type="submit">Avaliar</button>
+        </div>
+        <div class="lookup-hint">
+          Exemplos:
+          <button type="button" class="chip" data-account="ACC-900010">ACC-900010 · loja</button>
+          <button type="button" class="chip" data-account="ACC-900020">ACC-900020 · república</button>
+        </div>
+        <p class="field-error" id="lookup-error" role="alert"></p>
+      </form>
+    </aside>
+
+    <section class="case" id="case" aria-live="polite">
+      <div class="empty-state">
+        <div class="spinner" aria-hidden="true"></div>
+        <p>Carregando a varredura…</p>
+      </div>
+    </section>
+  </main>
+
+  <div id="wxo-chat-root"></div>
+
+  <dialog class="modal" id="confirm-modal" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h3 id="confirm-title"></h3>
+      <div id="confirm-body"></div>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" value="cancel" type="submit">Voltar</button>
+        <button class="btn" id="confirm-ok" value="ok" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="chat-modal" aria-labelledby="chat-title">
+    <form method="dialog">
+      <h3 id="chat-title">Conversar com o SafeOne</h3>
+      <p>O chat dos agentes roda no watsonx Orchestrate. Para abri-lo aqui dentro, preencha
+        <code>console/static/config.js</code> com os dados do comando
+        <code>orchestrate channels webchat embed</code> (veja <code>console/README.md</code>).</p>
+      <p class="muted">Enquanto isso, use o chat na interface do Orchestrate: as respostas trazem os mesmos números deste painel.</p>
+      <div class="modal-actions"><button class="btn" value="ok" type="submit">Entendi</button></div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/config.js"></script>
+  <script src="/static/sankey.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
