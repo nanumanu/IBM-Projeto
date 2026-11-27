@@ -39,7 +39,7 @@ O botão **Conversar com o SafeOne** abre o chat do Orchestrate dentro da págin
 `static/config.js` está preenchido. Os valores vêm de:
 
 ```bash
-orchestrate channels webchat embed --agent-name Untitled_Agent_1_0064CN
+orchestrate channels webchat embed --agent-name Untitled_Agent_1_0064CN --env live
 ```
 
 A instância pode exigir a configuração de segurança do chat embutido; veja a documentação do

@@ -1,0 +1,18 @@
+# Console do analista (front end + ferramentas do Orchestrate). Build na raiz do repositório:
+#   docker build -f Dockerfile.console -t safeone-console .
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+
+COPY requirements.txt orchestrate/requirements.txt ./reqs/
+RUN pip install --no-cache-dir -r reqs/requirements.txt -r reqs/orchestrate/requirements.txt
+
+COPY orchestrate/safeone_tools.py ./orchestrate/
+COPY console ./console
+
+RUN useradd --create-home safeone && chown -R safeone /app
+USER safeone
+
+EXPOSE 8080
+CMD ["uvicorn", "console.server:app", "--host", "0.0.0.0", "--port", "8080"]
