@@ -60,6 +60,33 @@ def _clamp(x: float) -> float:
     return max(0.0, min(1.0, x))
 
 
+def _bar(frac: float, n: int = 10) -> str:
+    # barra de texto para o chat: █ preenchido, ░ vazio
+    k = round(_clamp(frac) * n)
+    return "`" + "█" * k + "░" * (n - k) + "`"
+
+
+def _flow_table(account_id: str, net: dict) -> list[str]:
+    # "gráfico" em tabela de para onde foi o dinheiro, em proporção do que entrou
+    total = net["inbound_total"]
+    if not total or not net["outbound_total"]:
+        return []
+    rows = ["", "**Para onde foi o dinheiro que entrou**", "",
+            "| Destino | Valor | Parte do que entrou |", "| --- | ---: | --- |"]
+
+    def row(label: str, v: float) -> str:
+        return f"| {label} | {_brl(v)} | {_bar(v / total)} {round(100 * v / total)}% |"
+
+    for d in net["money_trail"]:
+        rows.append(row(f"{d['account_id']} ({d['institution']}, conta de {d['account_age_days']} dias)", d["received"]))
+        if d["account_age_days"] < 30:
+            rows += [row(f"↳ depois para {f['account_id']} ({f['institution']}, conta de {f['account_age_days']} dias)",
+                         f["amount"]) for f in d["forwarded_to"] if f["account_age_days"] < 30]
+    if net["estimated_remaining"]:
+        rows.append(row(f"Ainda na {account_id}", net["estimated_remaining"]))
+    return rows
+
+
 # ----------------------------------------------------------------- dados sintéticos
 def _build_world(seed: int = 42) -> dict:
     rng = random.Random(seed)
@@ -213,12 +240,20 @@ def score_account(account_id: str) -> dict:
     _check_account(w, account_id)
     r = _assess(w, account_id)
     # texto pronto para o agente copiar, já com a conclusão
-    lines = [f"Score de risco da conta {account_id}: {_num(r['score'])}/100 (limiar {THRESHOLD:g}).", "Sinais ativos:"]
-    lines += [f"- {s}" for s in r["active_signals"]] or ["- nenhum"]
-    if r["above_threshold"]:
-        lines.append("Acima do limiar: a conta deve ser investigada antes de qualquer ação.")
+    lines = [f"**Score de risco da conta {account_id}: {_num(r['score'])}/100** (limiar {THRESHOLD:g})",
+             f"{_bar(r['score'] / 100)} {_num(r['score'])}", "", "**Sinais ativos**", ""]
+    active = [s for s in r["signals"] if s["value"] > 0]
+    if active:
+        lines += ["| Sinal | Intensidade | Evidência |", "| --- | --- | --- |"]
+        lines += [f"| {s['label']} | {_bar(s['value'], 5)} {round(100 * s['value'])}% | {s['evidence']} |"
+                  for s in sorted(active, key=lambda s: -s["value"] * s["weight"])]
     else:
-        lines.append("Abaixo do limiar: nenhum caso aberto, nenhuma ação recomendada.")
+        lines.append("- nenhum")
+    lines.append("")
+    if r["above_threshold"]:
+        lines.append("**Conclusão:** acima do limiar: a conta deve ser investigada antes de qualquer ação.")
+    else:
+        lines.append("**Conclusão:** abaixo do limiar: nenhum caso aberto, nenhuma ação recomendada.")
     return {**r, "display_text": "\n".join(lines)}
 
 
@@ -313,26 +348,27 @@ def investigate_account(account_id: str) -> dict:
 
     # texto pronto para o agente copiar, sem refazer contas nem inverter a direção do dinheiro
     n_src = net["source_institutions"]
-    lines = [f"Rastro do dinheiro da conta {account_id} (últimas 24h)"]
+    lines = [f"**Rastro do dinheiro da conta {account_id} (últimas 24h)**", ""]
     if net["inbound_total"]:
         origem = "1 instituição" if n_src == 1 else f"{n_src} instituições diferentes"
-        lines.append(f"Entrada: {_brl(net['inbound_total'])} recebidos de {origem}.")
+        lines.append(f"- **Entrada:** {_brl(net['inbound_total'])} recebidos de {origem}.")
     else:
-        lines.append("Entrada: nenhum recebimento nas últimas 24h.")
+        lines.append("- **Entrada:** nenhum recebimento nas últimas 24h.")
     if net["outbound_total"]:
-        saida = f"Saída: {_brl(net['outbound_total'])} enviados para outras contas"
+        saida = f"- **Saída:** {_brl(net['outbound_total'])} enviados para outras contas"
         if net["estimated_remaining"]:
             saida += f"; restam cerca de {_brl(net['estimated_remaining'])} na conta"
         lines.append(saida + ".")
     trail = _trail_lines(account_id, net["money_trail"])
-    lines += [f"- {x}" for x in trail] or [f"{account_id} não enviou dinheiro nas últimas 24h."]
+    lines += [f"- {x}" for x in trail] or [f"- {account_id} não enviou dinheiro nas últimas 24h."]
     if len(disputes) == 1:
-        lines.append(f"Contestações: 1 transferência recebida contestada, de {_brl(disputes_total)}.")
+        lines.append(f"- **Contestações:** 1 transferência recebida contestada, de {_brl(disputes_total)}.")
     elif disputes:
-        lines.append(f"Contestações: {len(disputes)} transferências recebidas contestadas, "
+        lines.append(f"- **Contestações:** {len(disputes)} transferências recebidas contestadas, "
                      f"total de {_brl(disputes_total)}.")
     else:
-        lines.append("Contestações: nenhuma transferência recebida foi contestada.")
+        lines.append("- **Contestações:** nenhuma transferência recebida foi contestada.")
+    lines += _flow_table(account_id, net)
     return {
         "account": {"account_id": account_id, "holder": a["holder"], "holder_type": a["type"],
                     "institution": INSTITUTIONS[a["institution"]],
@@ -408,22 +444,26 @@ def build_case_dossier(account_id: str) -> dict:
                 for s in sorted(d["risk"]["signals"], key=lambda s: -s["value"]) if s["value"] > 0]
     # texto pronto para exibir: o agente copia este bloco antes de pedir a decisão
     disputes_total = sum(x["amount"] for x in d["disputes"])
-    lines = [f"Dossiê do caso CASO-{account_id[4:]} (conta {account_id})",
-             f"Score de risco: {d['risk']['score']:g}/100".replace(".", ","),
-             f"Recomendação: {REC_LABELS[d['recommendation']]}",
-             f"Justificativa: {d['justification']}",
-             "Evidências:"]
-    lines += [f"- {e['label']}: {e['evidence']}" for e in evidence]
-    lines.append(f"Rastro do dinheiro: {d['network']['trail_summary']}")
+    score = d["risk"]["score"]
+    lines = [f"**Dossiê do caso CASO-{account_id[4:]} (conta {account_id})**", "",
+             f"- **Score de risco:** {_num(score)}/100 {_bar(score / 100)}",
+             f"- **Recomendação:** {REC_LABELS[d['recommendation']]}",
+             f"- **Justificativa:** {d['justification']}",
+             "", "**Evidências**", "", "| Sinal | Força | Evidência |", "| --- | --- | --- |"]
+    lines += [f"| {e['label']} | {_bar(e['strength'], 5)} | {e['evidence']} |" for e in evidence]
+    lines += ["", f"**Rastro do dinheiro:** {d['network']['trail_summary']}"]
+    lines += _flow_table(account_id, d["network"])
     if d["disputes"]:
-        lines.append(f"Contestações: {len(d['disputes'])}, total de {_brl(disputes_total)}.")
+        lines += ["", f"**Contestações:** {len(d['disputes'])}, total de {_brl(disputes_total)}."]
+    lines.append("")
     if d["proposed_actions"]:
-        lines.append("Ações propostas (só serão executadas com a aprovação do analista):")
+        lines += ["**Ações propostas** (só serão executadas com a aprovação do analista)", "",
+                  "| Ação | O que será feito | Detalhe |", "| --- | --- | --- |"]
         for a in d["proposed_actions"]:
-            extra = a.get("reason") or (_brl(a["amount"]) if "amount" in a else "")
-            lines.append(f"- {a['action_id']} {_action_text(a)}" + (f" ({extra})" if extra else ""))
+            extra = a.get("reason") or (_brl(a["amount"]) if "amount" in a else "conta investigada")
+            lines.append(f"| {a['action_id']} | {_action_text(a)} | {extra} |")
     else:
-        lines.append("Nenhuma ação proposta.")
+        lines.append("**Nenhuma ação proposta.**")
     return {
         "case_id": f"CASO-{account_id[4:]}",
         "account_id": account_id,
@@ -481,12 +521,15 @@ def record_analyst_decision(account_id: str, approved: bool, analyst_name: str =
     # texto pronto para exibir: o agente copia este bloco em vez de resumir as ações
     lines = [f"Decisão registrada no caso CASO-{account_id[4:]}: "
              f"{'aprovado' if approved else 'rejeitado'} por {decided_by}."]
-    lines += [f"- {a['action_id']} {_action_text(a)}: " + (a["effect"] if a["status"] == "executada" else "descartada")
-              for a in effects]
-    if not effects:
+    if effects:
+        lines += ["", "| Ação | O que foi pedido | Resultado |", "| --- | --- | --- |"]
+        lines += [f"| {a['action_id']} | {_action_text(a)} | "
+                  + (f"✅ {a['effect']}" if a["status"] == "executada" else "✖ descartada") + " |"
+                  for a in effects]
+    else:
         lines.append("Não havia ações propostas para este caso.")
     if approved and returned:
-        lines.append(f"Total de devolução solicitado: {_brl(returned)}.")
+        lines += ["", f"**Total de devolução solicitado:** {_brl(returned)}."]
     return {
         "case_id": f"CASO-{account_id[4:]}",
         "status": "aprovado" if approved else "rejeitado",
@@ -530,7 +573,7 @@ def draft_notifications(account_id: str, case_approved: bool) -> dict:
                 f"solicitada e você será avisado assim que o valor voltar. {tip}")})
     # texto pronto para exibir: o agente copia este bloco em vez de remontar as mensagens
     display = "\n\n".join(
-        f"Para: {'Titular' if m['audience'] == 'titular' else 'Vítima'} (conta {m['account_id']})\n{m['message']}"
+        f"**Para: {'Titular' if m['audience'] == 'titular' else 'Vítima'}** (conta {m['account_id']})\n\n{m['message']}"
         for m in msgs
     )
     return {"messages": msgs, "display_text": display}
@@ -567,9 +610,11 @@ def record_feedback(account_id: str, was_fraud: bool) -> dict:
              + ("fraude confirmada." if was_fraud else "falso positivo (conta legítima)."),
              f"Score da conta: {_num(risk['score'])} antes, {_num(new_score)} depois."]
     if changes:
-        lines.append("Pesos dos sinais que mudaram (" + ("sobem" if was_fraud else "caem")
-                     + " 10% " + ("numa fraude confirmada" if was_fraud else "num falso positivo") + "):")
-        lines += [f"- {k}: {_num(v['before'])} → {_num(v['after'])}" for k, v in changes.items()]
+        lines += ["", "Pesos dos sinais que mudaram (" + ("sobem" if was_fraud else "caem")
+                  + " 10% " + ("numa fraude confirmada" if was_fraud else "num falso positivo") + "):", "",
+                  "| Sinal | Antes | Depois |", "| --- | ---: | ---: |"]
+        lines += [f"| {k} | {_num(v['before'])} | {_num(v['after'])} {'↑' if was_fraud else '↓'} |"
+                  for k, v in changes.items()]
     else:
         lines.append("Nenhum sinal pesou o bastante neste caso para mudar de peso.")
     return {
