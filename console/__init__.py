@@ -1,0 +1,1 @@
+"""Console investigativo do SafeOne."""

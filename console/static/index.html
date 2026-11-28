@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SafeOne · Bancada de Perícia Financeira e Rastreamento PLD/Pix</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 7v8c0 7.5 5.1 13.4 12 15 6.9-1.6 12-7.5 12-15V7z' fill='%232563eb'/%3E%3Cpath d='m10.5 16 4 4 7-8' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+</head>
+<body>
+  <!-- BARRA DE COMANDO E TELEMETRIA GLOBAL -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 32 32">
+          <path d="M16 2 4 7v8c0 7.5 5.1 13.4 12 15 6.9-1.6 12-7.5 12-15V7z" fill="#2563eb"/>
+          <path d="m10.5 16 4 4 7-8" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">SafeOne <span class="brand-divider">/</span> Bancada de Perícia Financeira</div>
+        <div class="brand-subtitle">Correlação Interinstitucional · Contas de Passagem e Saltos de Dispersão (MED 2.0)</div>
+      </div>
+    </div>
+
+    <div class="global-kpis" id="global-kpis" aria-label="Indicadores globais da varredura">
+      <div class="gkpi skeleton-pill"></div>
+      <div class="gkpi skeleton-pill"></div>
+      <div class="gkpi skeleton-pill"></div>
+      <div class="gkpi skeleton-pill"></div>
+    </div>
+
+    <div class="topbar-actions">
+      <button type="button" class="btn-top" id="btn-legend-epistemic" title="Entenda a separação visual entre Fatos Brutos e Cálculos Periciais">
+        <span class="dot-fact"></span>Fato <span class="sep-slash">vs</span> <span class="dot-calc"></span>Cálculo
+      </button>
+      <button type="button" class="btn-top" id="btn-theme" title="Alternar entre modo Claro Pericial e modo Escuro SOC">
+        <span id="theme-icon">☾</span> <span id="theme-label">Escuro SOC</span>
+      </button>
+      <button type="button" class="btn-top" id="btn-rescan" title="Executar nova varredura e limpar decisões de simulação">
+        ↻ Varredura
+      </button>
+      <button type="button" class="btn-top btn-top-accent" id="btn-open-agent">
+        💬 Agente SafeOne
+      </button>
+    </div>
+  </header>
+
+  <!-- BANCADA EM 3 ZONAS FUNCIONAIS -->
+  <div class="workbench">
+    <!-- ZONA 01: TRIAGEM E CONSULTA LIVRE -->
+    <aside class="zone-query" aria-label="Zona de Triagem e Consulta">
+      <div class="zone-label-bar">
+        <span class="zone-code">ZONA 01</span>
+        <span class="zone-title">Triagem &amp; Consulta de Contas</span>
+      </div>
+
+      <div class="query-tabs" role="tablist">
+        <button type="button" role="tab" class="qtab active" id="tab-queue" data-qtab="queue" aria-selected="true">
+          Fila Priorizada <span class="qtab-count" id="queue-badge">0</span>
+        </button>
+        <button type="button" role="tab" class="qtab" id="tab-search" data-qtab="search" aria-selected="false">
+          Consulta Livre <span class="qtab-count" id="directory-badge">326</span>
+        </button>
+      </div>
+
+      <!-- Painel da Fila Priorizada -->
+      <div class="qpanel" id="panel-queue">
+        <div class="panel-caption">
+          Alertas abertos na janela recente (Score &ge; 60), ordenados por criticidade e risco de evasão.
+        </div>
+        <div class="case-queue-list" id="case-queue-list"></div>
+
+        <div class="Shortcuts-box">
+          <div class="shortcuts-title">Cenários de Referência (1 clique)</div>
+          <div class="shortcut-grid">
+            <button type="button" class="shortcut-chip chip-critical" data-open-account="ACC-900001">
+              <span class="mono">ACC-900001</span>
+              <small>Coletora Laranja (Score 100)</small>
+            </button>
+            <button type="button" class="shortcut-chip chip-critical" data-open-account="ACC-900002">
+              <span class="mono">ACC-900002</span>
+              <small>1º Salto · Repassadora</small>
+            </button>
+            <button type="button" class="shortcut-chip chip-critical" data-open-account="ACC-900004">
+              <span class="mono">ACC-900004</span>
+              <small>2º Salto · Conta Cofre (4d)</small>
+            </button>
+            <button type="button" class="shortcut-chip chip-warn" data-open-account="ACC-900020">
+              <span class="mono">ACC-900020</span>
+              <small>República · Falso Positivo</small>
+            </button>
+            <button type="button" class="shortcut-chip chip-safe" data-open-account="ACC-900010">
+              <span class="mono">ACC-900010</span>
+              <small>Padaria PJ · Legítima</small>
+            </button>
+          </div>
+        </div>
+
+        <div id="recent-investigations-wrap" class="recent-wrap" hidden>
+          <div class="shortcuts-title">Contas Inspecionadas na Sessão</div>
+          <div id="recent-investigations-list" class="recent-list"></div>
+        </div>
+      </div>
+
+      <!-- Painel da Consulta Livre -->
+      <div class="qpanel" id="panel-search" hidden>
+        <div class="search-controls">
+          <label class="sr-only" for="dir-search-input">Buscar por ID, titular ou banco</label>
+          <div class="search-input-wrap">
+            <span class="search-icon" aria-hidden="true">⌕</span>
+            <input id="dir-search-input" type="search" placeholder="ACC-900002, Kelly, Nimbus, PJ…" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="filter-pills" id="dir-filter-pills">
+            <button type="button" class="fpill active" data-dir-filter="all">Todas</button>
+            <button type="button" class="fpill" data-dir-filter="hops">Rede Suspeita</button>
+            <button type="button" class="fpill" data-dir-filter="disputed">Com MED</button>
+            <button type="button" class="fpill" data-dir-filter="recent">Recentes (&lt;30d)</button>
+            <button type="button" class="fpill" data-dir-filter="pj">PJ</button>
+          </div>
+          <div class="dir-meta" id="dir-meta">Carregando catálogo…</div>
+        </div>
+        <div class="dir-results" id="dir-results"></div>
+      </div>
+    </aside>
+
+    <!-- ZONA 02: PALCO CENTRAL DE ANÁLISE E DECISÃO -->
+    <main class="zone-analysis" id="zone-analysis" aria-live="polite">
+      <div class="zone-sticky-bar">
+        <div class="zone-sticky-left">
+          <span class="zone-code">ZONA 02</span>
+          <nav class="breadcrumbs" id="pivot-breadcrumbs" aria-label="Trilha de investigação">
+            <span class="muted">Selecione uma conta…</span>
+          </nav>
+        </div>
+        <div class="correlation-banner" id="correlation-banner" hidden>
+          <span class="corr-dot"></span>
+          <span id="correlation-label">Filtro ativo</span>
+          <button type="button" class="corr-clear" id="btn-clear-correlation">Limpar destaque ✕</button>
+        </div>
+      </div>
+
+      <div class="analysis-content" id="analysis-content">
+        <div class="loading-box">
+          <div class="spinner"></div>
+          <p>Inicializando motor de correlação pericial…</p>
+        </div>
+      </div>
+    </main>
+
+    <!-- ZONA 03: INSPETOR CONTEXTUAL DE ENTIDADE E DECOMPOSIÇÃO DE SINAIS -->
+    <aside class="zone-inspector" id="zone-inspector" aria-label="Inspetor de Entidade e Sinais">
+      <div class="zone-label-bar">
+        <span class="zone-code">ZONA 03</span>
+        <span class="zone-title">Inspetor de Nó &amp; Sinais</span>
+      </div>
+      <div class="inspector-scroll" id="inspector-content">
+        <div class="inspector-empty">Clique em qualquer conta no grafo, Sankey, linha do tempo ou tabela para inspecionar vínculos e pivotar.</div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- GAVETA LATERAL DO AGENTE CONVERSACIONAL SAFEONE (WATSONX ORCHESTRATE) -->
+  <div class="drawer-backdrop" id="agent-backdrop" hidden></div>
+  <aside class="agent-drawer" id="agent-drawer" aria-labelledby="agent-drawer-title" hidden>
+    <div class="drawer-header">
+      <div>
+        <div class="zone-code">COPILOTO MULTIAGENTE · WATSONX ORCHESTRATE</div>
+        <h2 id="agent-drawer-title">Agente Conversacional SafeOne</h2>
+      </div>
+      <button type="button" class="btn-icon" id="btn-close-agent" aria-label="Fechar painel do agente">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div class="agent-parity-box">
+        <strong>Paridade 100% garantida:</strong> Esta bancada consome o mesmo universo transacional determinístico das ferramentas Python publicadas no <code>watsonx Orchestrate</code>.
+      </div>
+
+      <div class="agent-prompts-section">
+        <h3>Consultas Rápidas para a Conta em Foco (<span class="mono" id="agent-focus-acc">—</span>)</h3>
+        <p class="small muted">Copie um comando contextualizado para acionar os agentes <em>Sentinela</em>, <em>Investigador</em>, <em>Decisão</em>, <em>Comunicação</em> e <em>Aprendizado</em>:</p>
+        <div class="prompt-cards" id="agent-prompt-cards"></div>
+      </div>
+
+      <div class="wxo-embed-section">
+        <h3>Webchat Embarcado</h3>
+        <div id="wxo-status-box" class="wxo-status-box"></div>
+        <div id="wxo-chat-root" class="wxo-chat-container"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- MODAL DE EXPLICAÇÃO EPISTEMOLÓGICA E CONFIRMAÇÃO DE DECISÃO -->
+  <dialog class="modal" id="app-modal" aria-labelledby="modal-title">
+    <form method="dialog" class="modal-form">
+      <div class="modal-head">
+        <h3 id="modal-title">Confirmação</h3>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-foot" id="modal-foot">
+        <button type="submit" value="cancel" class="btn btn-secondary">Cancelar</button>
+        <button type="submit" value="ok" class="btn btn-primary" id="modal-ok-btn">Confirmar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/config.js"></script>
+  <script src="/static/viz-graph.js"></script>
+  <script src="/static/viz-sankey.js"></script>
+  <script src="/static/viz-timeline.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
