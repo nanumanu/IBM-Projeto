@@ -606,13 +606,11 @@
     const ws = state.workspaces[state.currentAccount];
     const box = $("#quesitos-grid");
     if (!ws || !box) return;
-    const checkedSet = state.validatedQuestionsByAcc[ws.account_id] || new Set();
 
     box.innerHTML = ws.forensic_questions
       .map((q) => {
         const key = `quesito:${q.id}`;
         const isCorr = state.correlationFilter?.key === key;
-        const isChecked = checkedSet.has(q.id);
         return `
         <article class="qcard tone-${q.tone} ${isCorr ? "active-corr" : ""}">
           <div>
@@ -632,10 +630,6 @@
               <button type="button" class="btn-link-corr" data-corr-quesito="${esc(q.id)}">
                 ${isCorr ? "✓ Destacado no fluxo" : "⌖ Correlacionar no fluxo"}
               </button>
-              <label class="qcheck-label">
-                <input type="checkbox" data-validate-q="${esc(q.id)}" ${isChecked ? "checked" : ""}>
-                Conferido
-              </label>
             </div>
           </div>
         </article>`;
@@ -1490,12 +1484,6 @@
     if (t.id === "chk-group-origins") {
       state.groupCleanOrigins = t.checked;
       renderVizOnly();
-      return;
-    }
-    if (t.dataset.validateQ) {
-      const set = state.validatedQuestionsByAcc[state.currentAccount] || (state.validatedQuestionsByAcc[state.currentAccount] = new Set());
-      if (t.checked) set.add(t.dataset.validateQ);
-      else set.delete(t.dataset.validateQ);
       return;
     }
     if (t.dataset.toggleAction) {
