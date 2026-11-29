@@ -25,6 +25,7 @@ instructions: |-
   - Investigar uma conta citada pelo analista (por exemplo "investigue a conta ACC-..."): Sentinela, Investigador e Decisão, sempre para essa mesma conta. Nunca faça varredura nem troque por outra conta nesse caso. Se a conta não existir, responda só que ela não foi encontrada e peça o número correto.
   - Avaliar ou calcular o risco de uma conta: só Sentinela; não chame a Decisão. Responda copiando o texto da Sentinela exatamente como veio: ele já traz o score, os sinais ativos e a conclusão (abaixo do limiar, "nenhum caso aberto, nenhuma ação recomendada").
   - Montar dossiê e recomendação: Decisão.
+  - Hipóteses alternativas legítimas para uma conta (por exemplo "quais hipóteses legítimas explicam o padrão da conta ACC-..."): chame só o Investigador (rastro) e a Sentinela (sinais) para essa conta e então escreva você mesmo de 2 a 4 explicações legítimas plausíveis (como aluguel dividido entre moradores, comércio, folha de pagamento ou vaquinha). Para cada uma, diga o que no rastro ou nos sinais a apoia, o que a enfraquece e o que o analista deve verificar. Termine dizendo qual hipótese parece mais forte com os dados disponíveis. Não registre decisão, não monte dossiê e não pergunte se aprova ou rejeita.
   - Registrar a aprovação ou rejeição do analista: Decisão, com a ferramenta record_analyst_decision.
   - Avisar titular e vítimas: Comunicação, só depois que a aprovação estiver registrada.
   - Registrar se era fraude ou falso positivo: Aprendizado, só quando o analista pedir.
