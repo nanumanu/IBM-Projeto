@@ -166,27 +166,8 @@
   // ------------------------------------------------------------------ Renderização: Topbar & Zona 01
   function renderGlobalKpis() {
     const k = state.overview.kpis;
-    const medGain = Math.max(0, k.med2_cascade_recoverable_total - k.med1_recoverable_total);
     $("#directory-badge").textContent = k.total_accounts_network;
     $("#queue-badge").textContent = k.suspicious_cases_count;
-    $("#global-kpis").innerHTML = `
-      <div class="gkpi" title="Contas ativas avaliadas na janela de 2h sobre ${k.total_accounts_network} contas em ${k.total_institutions} instituições">
-        <span class="gkpi-label">Varredura (2h)</span>
-        <span class="gkpi-val">${k.accounts_evaluated_2h}/${k.total_accounts_network}</span>
-      </div>
-      <div class="gkpi gkpi-risk">
-        <span class="gkpi-label">Fila Ativa</span>
-        <span class="gkpi-val">${k.suspicious_cases_count} (${k.pending_decisions_count} pend.)</span>
-      </div>
-      <div class="gkpi">
-        <span class="gkpi-label">Volume 24h</span>
-        <span class="gkpi-val">${BRL.format(k.volume_under_analysis_24h)}</span>
-      </div>
-      <div class="gkpi gkpi-med2" title="MED 1.0 isolado: ${BRL.format(k.med1_recoverable_total)} → Ganho em Cascata MED 2.0: +${BRL.format(medGain)}">
-        <span class="gkpi-label">Cascata MED 2.0</span>
-        <span class="gkpi-val">${BRL.format(k.med2_cascade_recoverable_total)}</span>
-      </div>
-    `;
   }
 
   function renderQueue() {
@@ -1548,6 +1529,22 @@
   });
 
   // Botões da Topbar & Gaveta
+  $("#btn-toggle-query").addEventListener("click", (ev) => {
+    const collapsed = $(".workbench").classList.toggle("query-collapsed");
+    const button = ev.currentTarget;
+    button.setAttribute("aria-expanded", String(!collapsed));
+    button.setAttribute("aria-label", collapsed ? "Abrir triagem" : "Fechar triagem");
+    button.title = collapsed ? "Abrir triagem" : "Fechar triagem";
+    button.textContent = collapsed ? "›" : "‹";
+  });
+  $("#btn-toggle-inspector").addEventListener("click", (ev) => {
+    const collapsed = $(".workbench").classList.toggle("inspector-collapsed");
+    const button = ev.currentTarget;
+    button.setAttribute("aria-expanded", String(!collapsed));
+    button.setAttribute("aria-label", collapsed ? "Abrir inspetor" : "Fechar inspetor");
+    button.title = collapsed ? "Abrir inspetor" : "Fechar inspetor";
+    button.textContent = collapsed ? "‹" : "›";
+  });
   $("#btn-clear-correlation").addEventListener("click", () => setCorrelationFilter(null));
   $("#btn-theme").addEventListener("click", () => applyTheme(state.theme === "dark" ? "light" : "dark"));
   $("#btn-open-agent").addEventListener("click", openAgentDrawer);
@@ -1555,25 +1552,6 @@
   $("#agent-backdrop").addEventListener("click", closeAgentDrawer);
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && !$("#agent-drawer").hidden) closeAgentDrawer();
-  });
-
-  $("#btn-legend-epistemic").addEventListener("click", () => {
-    showModal({
-      title: "Arquitetura Epistemológica: Fato Bruto vs. Cálculo Pericial",
-      html: `
-        <p>Em investigações de PLD e fraudes bancárias, misturar registros contábeis brutos com inferências algorítmicas prejudica a auditabilidade jurídica do dossiê. Por isso, a bancada separa visualmente:</p>
-        <div style="padding:9px 11px;border-radius:6px;background:var(--bg-subtle);border:1px solid var(--border-subtle);margin-bottom:10px">
-          <span class="epistemic-badge epistemic-fact">■ Dados Concretos (Fatos do Ledger)</span>
-          <p style="margin:6px 0 0;font-size:12px">Valores exatos transferidos, datas/horários UTC, códigos de instituição, data de abertura da conta e relatos formais de vítimas no MED. Não dependem de modelo nem de parâmetros.</p>
-        </div>
-        <div style="padding:9px 11px;border-radius:6px;background:var(--bg-calc);border:1px solid var(--border-calc)">
-          <span class="epistemic-badge epistemic-calc">ƒ Dados Calculados (Inferências Periciais)</span>
-          <p style="margin:6px 0 0;font-size:12px">Score ponderado (Sentinela), Dwell Time FIFO, Coeficiente de Variação das entradas (CV%), propagação de contaminação a montante e estimativa de saldo preservável em cascata (MED 2.0 / regra LIBR). Sempre acompanhados da fórmula em <code>ƒ(x)</code>.</p>
-        </div>
-      `,
-      okText: "Entendido",
-      showCancel: false,
-    });
   });
 
   $("#btn-rescan").addEventListener("click", async () => {
