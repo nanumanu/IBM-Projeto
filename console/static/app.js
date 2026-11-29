@@ -425,12 +425,47 @@
         </div>
       </section>
 
+      <!-- 3. VISUALIZAÇÃO DUPLA (GRAFO DE VÍNCULOS ↔ SANKEY MED 2.0) + LINHA DO TEMPO -->
+      <section class="panel-card viz-module">
+        <div class="viz-toolbar">
+          <div class="viz-switcher" role="tablist" aria-label="Formato de visualização do fluxo">
+            <button type="button" class="viz-tab ${state.vizMode === "graph" ? "active" : ""}" data-viz-mode="graph">
+              ⬡ Grafo de Vínculos e Camadas
+            </button>
+            <button type="button" class="viz-tab ${state.vizMode === "sankey" ? "active" : ""}" data-viz-mode="sankey">
+              ≋ Fluxo Proporcional (Sankey MED 2.0)
+            </button>
+          </div>
+          <div class="viz-controls" id="viz-controls-slot"></div>
+        </div>
+
+        <div class="viz-explain-bar">
+          <div class="viz-legend">
+            <span class="leg-item"><i class="leg-swatch" style="background:#3b82f6"></i>Entrada / Origem</span>
+            <span class="leg-item"><i class="leg-swatch" style="background:#dc2626"></i>Contestação MED / Salto Recente (&lt;30d)</span>
+            <span class="leg-item"><i class="leg-swatch" style="background:#10b981"></i>Saldo Retido Preservável</span>
+            <span class="leg-item"><i class="leg-swatch" style="background:#64748b"></i>Conta Antiga Estabelecida (&ge;90d)</span>
+          </div>
+        </div>
+
+        <div class="viz-stage" id="viz-stage"></div>
+
+        <div class="timeline-wrap">
+          <div class="timeline-head">
+            <div class="timeline-title">
+              <span>⏱ Linha do Tempo Forense Sincronizada (24h)</span>
+              <span class="small muted" style="font-weight:400">Clique em qualquer marcador para destacar a transferência na rede e no razão</span>
+            </div>
+          </div>
+          <div id="timeline-stage"></div>
+        </div>
+      </section>
+
       <!-- 2. SEPARAÇÃO EXPLÍCITA: DADOS CONCRETOS vs DADOS CALCULADOS -->
       <section class="epistemic-split" aria-label="Comparação entre fatos registrados e cálculos periciais">
         <div class="ep-box ep-fact">
           <div class="ep-head">
-            <span class="epistemic-badge epistemic-fact">■ Dados Concretos (Fatos do Ledger)</span>
-            <span class="ep-head-note">Registros imutáveis de cadastro e extrato</span>
+            <span class="epistemic-badge epistemic-fact">■ Dados Concretos</span>
           </div>
           <div class="ep-metrics-grid">
             <div class="ep-cell">
@@ -458,14 +493,13 @@
 
         <div class="ep-box ep-calc">
           <div class="ep-head">
-            <span class="epistemic-badge epistemic-calc">ƒ Dados Calculados (Inferências Periciais)</span>
-            <span class="ep-head-note">Passe o mouse em ƒ(x) para ver a fórmula</span>
+            <span class="epistemic-badge epistemic-calc">ƒ Dados Calculados</span>
+
           </div>
           <div class="ep-metrics-grid">
             <div class="ep-cell">
               <div class="ep-cell-label">
                 <span>Taxa de Repasse (Pass-Through)</span>
-                <span class="formula-tip" title="${esc(calc.pass_through.formula)}">ƒ(x)</span>
               </div>
               <div class="ep-cell-val ${calc.pass_through.percent >= 75 ? "val-risk" : ""}">${NUM.format(calc.pass_through.percent)}%</div>
               <div class="ep-cell-sub">${calc.pass_through.percent >= 75 ? "Drenagem típica de passagem" : "Retenção normal/integral"}</div>
@@ -473,7 +507,6 @@
             <div class="ep-cell">
               <div class="ep-cell-label">
                 <span>Dwell Time / Latência Mínima</span>
-                <span class="formula-tip" title="${esc(dwell.formula)}">ƒ(x)</span>
               </div>
               <div class="ep-cell-val ${dwell.min_lag_minutes !== null && dwell.min_lag_minutes <= 30 ? "val-risk" : ""}">
                 ${dwell.min_lag_minutes !== null ? `${dwell.min_lag_minutes} min` : "Sem saída"}
@@ -485,57 +518,18 @@
             <div class="ep-cell">
               <div class="ep-cell-label">
                 <span>Dispersão das Entradas (CV)</span>
-                <span class="formula-tip" title="${esc(dist.formula)}">ƒ(x)</span>
               </div>
               <div class="ep-cell-val">${NUM.format(dist.cv_percent)}%</div>
               <div class="ep-cell-sub">${esc(dist.pattern_label)}</div>
             </div>
             <div class="ep-cell">
               <div class="ep-cell-label">
-                <span>Recuperável MED 1.0 → MED 2.0</span>
-                <span class="formula-tip" title="${esc(casc.formula)}">ƒ(x)</span>
+                <span>Recuperável MED 2.0</span>
               </div>
               <div class="ep-cell-val val-keep">${BRL.format(casc.med2_cascade_amount)}</div>
-              <div class="ep-cell-sub">MED 1.0 isolado: ${BRL.format(casc.med1_only_amount)} (${NUM.format(casc.med1_share_pct)}% → ${NUM.format(casc.med2_share_pct)}%)</div>
+              <div class="ep-cell-sub">${NUM.format(casc.med2_share_pct)}% do volume recebido</div>
             </div>
           </div>
-        </div>
-      </section>
-
-      <!-- 3. VISUALIZAÇÃO DUPLA (GRAFO DE VÍNCULOS ↔ SANKEY MED 2.0) + LINHA DO TEMPO -->
-      <section class="panel-card viz-module">
-        <div class="viz-toolbar">
-          <div class="viz-switcher" role="tablist" aria-label="Formato de visualização do fluxo">
-            <button type="button" class="viz-tab ${state.vizMode === "graph" ? "active" : ""}" data-viz-mode="graph">
-              ⬡ Grafo de Vínculos e Camadas
-            </button>
-            <button type="button" class="viz-tab ${state.vizMode === "sankey" ? "active" : ""}" data-viz-mode="sankey">
-              ≋ Fluxo Proporcional (Sankey MED 2.0)
-            </button>
-          </div>
-          <div class="viz-controls" id="viz-controls-slot"></div>
-        </div>
-
-        <div class="viz-explain-bar">
-          <span id="viz-strength-hint"></span>
-          <div class="viz-legend">
-            <span class="leg-item"><i class="leg-swatch" style="background:#3b82f6"></i>Entrada / Origem</span>
-            <span class="leg-item"><i class="leg-swatch" style="background:#dc2626"></i>Contestação MED / Salto Recente (&lt;30d)</span>
-            <span class="leg-item"><i class="leg-swatch" style="background:#10b981"></i>Saldo Retido Preservável</span>
-            <span class="leg-item"><i class="leg-swatch" style="background:#64748b"></i>Conta Antiga Estabelecida (&ge;90d)</span>
-          </div>
-        </div>
-
-        <div class="viz-stage" id="viz-stage"></div>
-
-        <div class="timeline-wrap">
-          <div class="timeline-head">
-            <div class="timeline-title">
-              <span>⏱ Linha do Tempo Forense Sincronizada (24h)</span>
-              <span class="small muted" style="font-weight:400">Clique em qualquer marcador para destacar a transferência na rede e no razão</span>
-            </div>
-          </div>
-          <div id="timeline-stage"></div>
         </div>
       </section>
 
@@ -554,11 +548,10 @@
       <!-- 5. LIVRO-RAZÃO CONCRETO AUDITÁVEL -->
       <section class="panel-card">
         <div class="section-head">
-          <div>
+          <div class="ledger-heading">
             <h3>Livro-Razão Auditável da Cadeia Transacional</h3>
             <div class="section-sub">Registros brutos das transferências diretas, saltos em cascata e relatos formais de vítimas (MED).</div>
           </div>
-          <span class="epistemic-badge epistemic-fact">■ Dados Concretos</span>
         </div>
         <div class="ledger-toolbar" id="ledger-toolbar"></div>
         <div class="table-scroll" id="ledger-table-wrap"></div>
@@ -582,8 +575,6 @@
 
     const directOriginsCount = ws.topology.nodes.filter((n) => n.layer === -1).length;
     if (state.vizMode === "graph") {
-      $("#viz-strength-hint").innerHTML =
-        `<strong>Ponto forte desta visão:</strong> evidencia a <em>estrutura de rede, idade cadastral de cada conta, contaminação a montante (-2 saltos) e pivoteamento por duplo clique</em>.`;
       $("#viz-controls-slot").innerHTML =
         directOriginsCount > 6
           ? `<label class="qcheck-label"><input type="checkbox" id="chk-group-origins" ${state.groupCleanOrigins ? "checked" : ""}> Agrupar ${directOriginsCount} origens sem MED</label>`
@@ -596,8 +587,6 @@
         dark: isDark,
       });
     } else {
-      $("#viz-strength-hint").innerHTML =
-        `<strong>Ponto forte desta visão:</strong> evidencia a <em>proporção exata de volume financeiro (R$), diluição por camada e onde o saldo parou para bloqueio MED 2.0</em>.`;
       $("#viz-controls-slot").innerHTML = `<span class="small muted">Espessura 100% proporcional ao valor movimentado em R$</span>`;
       $("#viz-stage").innerHTML = window.SafeOneSankey.render(ws.topology.sankey, {
         score: ws.calculated_metrics.score,
