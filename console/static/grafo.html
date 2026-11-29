@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Grafo de vínculos · SafeOne</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/grafo.css">
+</head>
+<body class="graph-page">
+  <header class="topbar graph-header">
+    <div class="brand-title">SafeOne <span class="brand-divider">/</span> Grafo de Vínculos e Camadas</div>
+    <a class="btn-top" id="back-to-workbench" href="/">← Voltar à bancada</a>
+  </header>
+  <div class="graph-layout">
+    <aside class="zone-query" id="zone-query" aria-label="Zona de Triagem e Consulta">
+      <div class="zone-label-bar">
+        <span class="zone-title">Consulta de Contas</span>
+        <button type="button" class="query-toggle" id="btn-toggle-query" aria-expanded="true" aria-controls="zone-query" aria-label="Fechar triagem" title="Fechar triagem">‹</button>
+      </div>
+
+      <div class="query-tabs" role="tablist">
+        <button type="button" role="tab" class="qtab active" id="tab-queue" data-qtab="queue" aria-selected="true">
+          Fila Priorizada <span class="qtab-count" id="queue-badge">0</span>
+        </button>
+        <button type="button" role="tab" class="qtab" id="tab-search" data-qtab="search" aria-selected="false">
+          Consulta Livre <span class="qtab-count" id="directory-badge">326</span>
+        </button>
+      </div>
+
+      <!-- Painel da Fila Priorizada -->
+      <div class="qpanel" id="panel-queue">
+        <div class="panel-caption">
+          Alertas abertos na janela recente (Score &ge; 60), ordenados por criticidade e risco de evasão.
+        </div>
+        <div class="case-queue-list" id="case-queue-list"></div>
+
+        <div class="Shortcuts-box">
+          <div class="shortcuts-title">Cenários de Referência (1 clique)</div>
+          <div class="shortcut-grid">
+            <button type="button" class="shortcut-chip chip-critical" data-open-account="ACC-900001">
+              <span class="mono">ACC-900001</span>
+              <small>Coletora Laranja (Score 100)</small>
+            </button>
+            <button type="button" class="shortcut-chip chip-critical" data-open-account="ACC-900002">
+              <span class="mono">ACC-900002</span>
+              <small>1º Salto · Repassadora</small>
+            </button>
+            <button type="button" class="shortcut-chip chip-critical" data-open-account="ACC-900004">
+              <span class="mono">ACC-900004</span>
+              <small>2º Salto · Conta Cofre (4d)</small>
+            </button>
+            <button type="button" class="shortcut-chip chip-warn" data-open-account="ACC-900020">
+              <span class="mono">ACC-900020</span>
+              <small>República · Falso Positivo</small>
+            </button>
+            <button type="button" class="shortcut-chip chip-safe" data-open-account="ACC-900010">
+              <span class="mono">ACC-900010</span>
+              <small>Padaria PJ · Legítima</small>
+            </button>
+          </div>
+        </div>
+
+        <div id="recent-investigations-wrap" class="recent-wrap" hidden>
+          <div class="shortcuts-title">Contas Inspecionadas na Sessão</div>
+          <div id="recent-investigations-list" class="recent-list"></div>
+        </div>
+      </div>
+
+      <!-- Painel da Consulta Livre -->
+      <div class="qpanel" id="panel-search" hidden>
+        <div class="search-controls">
+          <label class="sr-only" for="dir-search-input">Buscar por ID, titular ou banco</label>
+          <div class="search-input-wrap">
+            <span class="search-icon" aria-hidden="true">⌕</span>
+            <input id="dir-search-input" type="search" placeholder="ACC-900002, Kelly, Nimbus, PJ…" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="filter-pills" id="dir-filter-pills">
+            <button type="button" class="fpill active" data-dir-filter="all">Todas</button>
+            <button type="button" class="fpill" data-dir-filter="hops">Rede Suspeita</button>
+            <button type="button" class="fpill" data-dir-filter="disputed">Com MED</button>
+            <button type="button" class="fpill" data-dir-filter="recent">Recentes (&lt;30d)</button>
+            <button type="button" class="fpill" data-dir-filter="pj">PJ</button>
+          </div>
+          <div class="dir-meta" id="dir-meta">Carregando catálogo…</div>
+        </div>
+        <div class="dir-results" id="dir-results"></div>
+      </div>
+    </aside>
+    <main class="graph-main">
+      <div class="graph-titlebar">
+        <div><div class="graph-heading"><h1>Grafo de Vínculos e Camadas</h1><span id="graph-score"></span></div><span id="graph-account" class="small muted">Selecione uma conta</span></div>
+        <div class="graph-title-actions">
+          <label class="qcheck-label"><input type="checkbox" id="group-origins" checked> Agrupar origens sem MED</label>
+        </div>
+      </div>
+      <div class="graph-viewport">
+      <div class="graph-footer">
+      <div class="viz-legend graph-legend">
+        <span class="leg-item"><i class="leg-swatch" style="background:#3b82f6"></i>Entrada / Origem</span>
+        <span class="leg-item"><i class="leg-swatch" style="background:#dc2626"></i>Contestação MED / Salto Recente (&lt;30d)</span>
+        <span class="leg-item"><i class="leg-swatch" style="background:#10b981"></i>Saldo Retido Preservável</span>
+        <span class="leg-item"><i class="leg-swatch" style="background:#64748b"></i>Conta Antiga Estabelecida (&ge;90d)</span>
+      </div>
+      </div>
+      <div class="graph-canvas graph-empty" id="graph-canvas" aria-live="polite">Selecione uma conta na lateral para visualizar o grafo.</div>
+      <div class="graph-bottom-bar">
+        <div class="graph-hint">Role para ampliar ou reduzir · Segure a rodinha para mover · Clique em um nó para destacá-lo</div>
+      </div>
+      </div>
+      <section class="graph-timeline" id="graph-timeline" aria-label="Linha do tempo" aria-hidden="true" inert>
+        <div class="graph-timeline-inner"><div class="graph-timeline-heading"><strong>Linha do Tempo Forense (24h)</strong></div><div class="context-timeline" id="timeline-content"></div></div>
+      </section>
+    </main>
+    <aside class="zone-inspector context-inspector" id="context-inspector" aria-label="Inspetor contextual de conta" hidden>
+      <div class="zone-label-bar"><span class="zone-title">Inspetor</span></div>
+      <button type="button" class="query-toggle inspector-toggle" id="context-close" aria-expanded="true" aria-label="Fechar inspetor" title="Fechar inspetor">›</button>
+      <header class="context-header">
+        <div class="inspector-card" id="context-identity" aria-live="polite"></div>
+      </header>
+      <nav class="context-tabs" role="tablist" aria-label="Informações da conta">
+        <button class="qtab active" role="tab" type="button" data-context-tab="financeiro" aria-selected="true">Financeiro</button>
+        <button class="qtab" role="tab" type="button" data-context-tab="risco" aria-selected="false">Risco</button>
+        <button class="qtab" role="tab" type="button" data-context-tab="med" aria-selected="false">MED</button>
+        <button class="qtab" role="tab" type="button" data-context-tab="razao" aria-selected="false">Livro-Razão</button>
+        <button class="qtab" role="tab" type="button" data-context-tab="decisao" aria-selected="false">Decisão</button>
+      </nav>
+      <div class="context-body inspector-scroll" id="context-body" aria-live="polite"></div>
+    </aside>
+  </div>
+  <script src="/static/viz-graph.js"></script>
+  <script src="/static/viz-timeline.js"></script>
+  <script src="/static/grafo.js"></script>
+</body>
+</html>
