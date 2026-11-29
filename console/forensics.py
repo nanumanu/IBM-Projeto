@@ -978,6 +978,25 @@ def build_workspace(world: dict, account_id: str, session_state: dict[str, Any])
             "default_selected": True,
         })
 
+    # Contestações diretas não cobertas pelo agente ficam disponíveis como ações da simulação.
+    existing_med_targets = {a["target"] for a in agent_actions if a["type"] == "solicitar_devolucao"}
+    for dispute in direct_disputes:
+        tx_id = dispute["transaction_id"]
+        if tx_id in existing_med_targets:
+            continue
+        agent_actions.append({
+            "action_id": f"MED-{tx_id}",
+            "origin": "contestacao_med",
+            "type": "solicitar_devolucao",
+            "target": tx_id,
+            "label": f"Solicitar devolução MED da transação {tx_id}",
+            "reason": "Transferência diretamente contestada; valor e possibilidade de recuperação dependem de análise.",
+            "amount": dispute["amount"],
+            "estimated_preserved": 0.0,
+            "default_selected": False,
+        })
+        existing_med_targets.add(tx_id)
+
     saved_case = session_state.get("cases", {}).get(account_id, {})
 
     return {

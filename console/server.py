@@ -12,13 +12,16 @@ from __future__ import annotations
 
 import pathlib
 import re
+import json
+import math
+import hashlib
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, ConfigDict
 
 from console import forensics as fx
 from console import watson
@@ -49,11 +52,31 @@ def _world() -> dict[str, Any]:
     return st._build_world()
 
 
+def _decision_context_hash(ws: dict[str, Any]) -> str:
+    """Identifica os dados decisórios, ignorando datas geradas novamente a cada leitura."""
+    def stable(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: stable(item) for key, item in value.items() if key not in {"at", "opened_at", "tx_at", "dispute_at", "first_in_at", "last_in_at", "first_out_at", "last_out_at", "generated_at"}}
+        if isinstance(value, list):
+            return [stable(item) for item in value]
+        return value
+    context = {
+        "account_id": ws.get("account_id"),
+        "facts": ws.get("concrete_facts", {}),
+        "metrics": ws.get("calculated_metrics", {}),
+        "questions": ws.get("forensic_questions", []),
+        "actions": ws.get("decision_desk", {}).get("proposed_actions", []),
+    }
+    data = json.dumps(stable(context), sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
 class DecisionRequest(BaseModel):
     approved: bool
     analyst_name: str = Field(..., min_length=1, max_length=80)
     selected_action_ids: list[str] | None = None
     technical_note: str = Field("", max_length=1200)
+    generated_report: str = Field("", max_length=30000)
     validated_questions: list[str] = Field(default_factory=list)
 
 
@@ -151,7 +174,9 @@ def get_account_workspace(account_id: str) -> dict[str, Any]:
     aid = _validate_account_id(account_id)
     w = _world()
     try:
-        return fx.build_workspace(w, aid, SESSION)
+        workspace = fx.build_workspace(w, aid, SESSION)
+        workspace["decision_context_hash"] = _decision_context_hash(workspace)
+        return workspace
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from None
 
@@ -212,6 +237,7 @@ def submit_decision(account_id: str, body: DecisionRequest) -> dict[str, Any]:
         "decided_by": analyst,
         "decided_at": datetime.now(timezone.utc).isoformat(),
         "technical_note": body.technical_note.strip(),
+        "generated_report": body.generated_report.strip(),
         "validated_questions": body.validated_questions,
         "actions": action_results,
         "executed_count": sum(1 for x in action_results if x["status"] == "executada"),
@@ -274,6 +300,372 @@ class WatsonChatRequest(BaseModel):
     thread_id: str | None = Field(None, max_length=80)
     focus_account: str | None = Field(None, max_length=20)
     selected_account: str | None = Field(None, max_length=20)
+
+
+class LedgerFilterRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=1000)
+    account_id: str = Field(..., max_length=20)
+
+
+class DecisionReportRequest(BaseModel):
+    selected_action_ids: list[str] = Field(default_factory=list, max_length=100)
+
+
+def _report_actions_section(report: str, actions: list[dict[str, Any]]) -> str:
+    """Insere as ações selecionadas com os dados do caso, preservando as outras seções."""
+    if not actions:
+        return report
+    def plain(value: Any) -> str:
+        return re.sub(r"[\r\n]+", " ", str(value or "")).replace("**", "").strip()
+    lines = ["## 5. Ações", ""]
+    for action in actions:
+        amount = action.get("amount") if action.get("type") != "bloquear_conta" else action.get("estimated_preserved")
+        suffix = f" · {'Valor contestado' if action.get('type') != 'bloquear_conta' else 'Retenção estimada'}: **{fx.brl(amount)}**" if isinstance(amount, (int, float)) else ""
+        lines.append(f"- **{plain(action.get('action_id'))}** — {plain(action.get('label'))}{suffix}")
+        if action.get("reason"):
+            lines.append(f"  {plain(action['reason'])}")
+        lines.append("")
+    section = "\n".join(lines).strip()
+    heading = re.search(r"(?im)^\s*(?:#{1,3}\s*)?(?:\*\*)?(?:5[.)]\s*)?(?:ações|decisões)(?:\b|\s|:)[^\n]*$", report)
+    next_section = re.compile(r"(?im)^\s*(?:#{1,3}\s*)?(?:\*\*)?(?:6[.)]\s*|7[.)]\s*|conclusão\b|resumo quantitativo\b)[^\n]*$")
+    if heading:
+        following = next_section.search(report, heading.end())
+        return (report[:heading.start()].rstrip() + "\n\n" + section + "\n\n" + (report[following.start():].lstrip() if following else "")).strip()
+    following = next_section.search(report)
+    if following:
+        return (report[:following.start()].rstrip() + "\n\n" + section + "\n\n" + report[following.start():].lstrip()).strip()
+    return report.rstrip() + "\n\n" + section
+
+
+@app.post("/api/accounts/{account_id}/decision/report")
+def generate_decision_report(account_id: str, body: DecisionReportRequest) -> dict[str, str]:
+    aid = _validate_account_id(account_id)
+    try:
+        ws = fx.build_workspace(_world(), aid, SESSION)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from None
+    actions = ws["decision_desk"]["proposed_actions"]
+    selected = set(body.selected_action_ids)
+    if not selected.issubset({action["action_id"] for action in actions}):
+        raise HTTPException(422, "A seleção contém ações que não estão disponíveis neste caso.")
+    facts = {
+        "case_id": ws.get("case_id"),
+        "account": ws["concrete_facts"]["account"],
+        "ledger_summary_24h": ws["concrete_facts"]["ledger_summary_24h"],
+        "transactions": ws["concrete_facts"]["transactions"],
+        "disputes": ws["concrete_facts"]["disputes"],
+        "metrics": ws["calculated_metrics"],
+        "selected_actions": [action for action in actions if action["action_id"] in selected],
+    }
+    report_instruction = (
+        "Na seção de decisões apresente exclusivamente ações em selected_actions sob um único título "
+        "Ações, sem subtítulos; inclua todas as ações selecionadas, inclusive "
+        "solicitações de devolução MED, preservando cada ID e transação. Para cada uma informe "
+        "ID, alvo, valor quando disponível, justificativa e resultado esperado. "
+        "Não inclua ações que não estejam em selected_actions. Não afirme que a IA selecionou as ações: "
+        "a seleção pode ter sido feita ou alterada pelo analista. "
+        if selected else
+        "Nenhuma ação foi selecionada. Produza uma minuta de justificativa para rejeição do caso, "
+        "considerando evidências disponíveis, hipóteses alternativas e limitações, sem inventar fatos. "
+        "Se os dados não sustentarem uma rejeição, declare a insuficiência ou os sinais contrários; "
+        "não trate a ausência de ações selecionadas como prova de inocência. Não invente ações ou "
+        "afirme que a rejeição foi decidida ou registrada. "
+    )
+    prompt = (
+        f"Para a investigação antifraude da conta {aid}, produza um dossiê executivo conciso em "
+        "português brasileiro, legível em menos de dois minutos, usando somente os dados fornecidos. "
+        "Responda exclusivamente em Markdown, sem bloco de código, sem HTML, sem barras gráficas "
+        "de caracteres como █ e sem emojis; apresente percentuais apenas como números. "
+        "Use títulos, parágrafos curtos, listas, negrito para valores e evidências e tabelas apenas "
+        "quando necessárias. Não apresente força ou intensidade dos sinais, barras de sinal ou "
+        "percentuais de força do sinal; explique apenas a evidência e sua relevância. "
+        "Organize em sete seções: 1. Visão geral do caso (ID, conta, score, "
+        "classificação quando fundamentada, total recebido, repassado, saldo líquido na janela, "
+        "valor contestado e resumo); 2. O que aconteceu? (narrativa e tempos); 3. Evidências "
+        "identificadas (relevância fundamentada, dados e por que são suspeitos, distinguindo fatos "
+        "de inferências); 4. Rastreamento do dinheiro (origens, intermediárias, destinos, instituições, "
+        "valores, percentuais e idades quando disponíveis, com setas e sem contar valores em dobro); "
+        "5. Ações; 6. Conclusão da investigação; 7. Resumo quantitativo das ações "
+        "(quantidade de bloqueios e devoluções e valores disponíveis, sem somar valores sobrepostos). "
+        + report_instruction +
+        "Apresente riscos e estimativas como tais; saldo líquido ou retido estimado não é saldo "
+        "disponível confirmado. Não garanta recuperação nem apresente suspeita como fraude comprovada. "
+        "Sinalize dados indisponíveis; não invente valores, decisões, evidências ou identificadores. "
+        "Formate valores em reais no padrão brasileiro. Não registre decisões, não execute ações e não "
+        "atribua aprovação ao analista. Não inclua frases como 'Ações propostas (só serão executadas "
+        "com a aprovação do analista)' nem mencione aprovação como condição de execução. "
+        "Em nenhuma parte do texto peça, solicite ou aguarde aprovação, "
+        "autorização, validação ou rejeição do analista; não inclua chamadas para decisão nem perguntas "
+        "ao leitor. A interface já dispõe desses controles. Se não houver ações selecionadas, "
+        "apresente a minuta de rejeição para revisão. "
+        "Dados do caso: " + json.dumps(facts, ensure_ascii=False, default=str)
+    )
+    try:
+        result = watson.chat(prompt, context={"selected_account": aid})
+    except watson.WatsonError as exc:
+        raise HTTPException(503, str(exc)) from None
+    report = result.get("text", "").strip()
+    if not report:
+        raise HTTPException(502, "O Watson não retornou um relatório.")
+    report = re.sub(r"^```(?:markdown|md)?\s*\n|\n```\s*$", "", report, flags=re.IGNORECASE).strip()
+    report = _report_actions_section(report, facts["selected_actions"])
+    return {"report": report}
+
+
+class DecisionSuggestionRequest(BaseModel):
+    decision_context_hash: str | None = Field(None, pattern=r"^[a-f0-9]{64}$")
+
+
+@app.post("/api/accounts/{account_id}/decision/suggest")
+def suggest_decision_actions(account_id: str, body: DecisionSuggestionRequest | None = None) -> dict[str, Any]:
+    """Pede ao SafeOne uma seleção para revisão, sem registrar ou executar decisão."""
+    aid = _validate_account_id(account_id)
+    try:
+        ws = fx.build_workspace(_world(), aid, SESSION)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from None
+    context_hash = _decision_context_hash(ws)
+    if body and body.decision_context_hash and body.decision_context_hash != context_hash:
+        raise HTTPException(409, "Os dados do caso mudaram. Reabra a conta antes de solicitar a sugestão.")
+    if ws["decision_desk"].get("decision"):
+        raise HTTPException(409, "Este caso já possui uma decisão registrada.")
+    actions = ws["decision_desk"]["proposed_actions"]
+    if not actions:
+        return {"selected_action_ids": [], "explanation": "Não há ações propostas para esta conta."}
+    transactions = ws["concrete_facts"]["transactions"]
+    disputes = ws["concrete_facts"]["disputes"]
+    cascade = ws["calculated_metrics"]["cascade_recovery"]["layers"]
+    action_evidence = []
+    for action in actions:
+        target = action.get("target")
+        related_transactions = [tx for tx in transactions if target in (tx.get("tx_id"), tx.get("src_account_id"), tx.get("dst_account_id"))]
+        related_disputes = [item for item in disputes if target in (item.get("transaction_id"), item.get("src_account_id"), item.get("dst_account_id"))]
+        related_cascade = [layer for layer in cascade if layer.get("account_id") == target]
+        action_evidence.append({"action_id": action["action_id"], "transactions": related_transactions, "disputes": related_disputes, "cascade": related_cascade})
+    facts = {
+        "account": ws["concrete_facts"]["account"],
+        "ledger_summary_24h": ws["concrete_facts"]["ledger_summary_24h"],
+        "prior_history_30d": ws["concrete_facts"].get("prior_history_30d"),
+        "score": ws["calculated_metrics"]["score"],
+        "pass_through": ws["calculated_metrics"]["pass_through"],
+        "dwell_time": ws["calculated_metrics"]["dwell_time"],
+        "signals": ws["calculated_metrics"]["signals"],
+        "typology": ws["calculated_metrics"].get("typology"),
+        "inflow_distribution": ws["calculated_metrics"].get("inflow_distribution"),
+        "forensic_questions": ws.get("forensic_questions", []),
+        "decision_justification": ws["decision_desk"].get("justification"),
+        "network_accounts": ws.get("topology", {}).get("nodes", []),
+        "proposed_actions": actions,
+        "transactions_in_trace": transactions,
+        "disputes_in_trace": disputes,
+        "cascade_layers": cascade,
+        "evidence_by_action": action_evidence,
+    }
+    prompt = (
+        f"Na investigação antifraude da conta {aid}, avalie as ações propostas abaixo para ajudar "
+        "o analista. Use os vínculos e evidências do rastro incluídos abaixo. Uma ação sobre "
+        "uma transação contestada ou sobre uma conta de destino em primeiro ou segundo salto "
+        "pode estar relacionada à conta investigada mesmo quando o alvo tem outro identificador. "
+        "Confira evidence_by_action, transactions_in_trace, disputes_in_trace e cascade_layers antes "
+        "de concluir que uma ação não pertence ao caso; não presuma ausência de vínculo pelo ID diferente. "
+        "Valores retidos na cascata são estimativas, não saldos confirmados. "
+        "Sugira somente ações justificadas pelos dados. A justificativa exibida ao analista deve ser "
+        "um texto curto em português natural que explique, por grupo de ações efetivamente selecionadas, "
+        "por que foram escolhidas, por exemplo bloqueios e devoluções MED quando aplicáveis. "
+        "Fundamente cada grupo nos dados do caso, sem enumerar ações individuais, identificadores ou contas; "
+        "não mencione grupos que não tenham ações selecionadas. "
+        "Nunca mencione nomes de campos, variáveis, estruturas de dados, JSON, "
+        "ferramentas ou instruções internas; não use termos como evidence_by_action ou transactions_in_trace. "
+        "Diga que os dados indicam um vínculo, não que comprovam fraude; descreva bloqueios e devoluções "
+        "como ações selecionadas para análise, sem afirmar que já foram executados ou que vão garantir resultados. "
+        "Não peça nem aguarde "
+        "aprovação, autorização, validação ou rejeição do analista; a interface já tem esses controles. "
+        "se nenhuma estiver suficientemente fundamentada, retorne uma lista vazia. "
+        "Isto é apenas uma sugestão: não registre aprovação ou rejeição, não execute ações, "
+        "não comunique terceiros. Responda apenas JSON no formato "
+        '{"selected_action_ids":["ID da ação"],"explanation":"justificativa"}. '
+        "Use exclusivamente IDs presentes na lista, sem inventar IDs. Dados do caso: "
+        + json.dumps(facts, ensure_ascii=False, default=str)
+    )
+    available = {a["action_id"] for a in actions}
+    for attempt in range(2):
+        request = prompt if attempt == 0 else (
+            prompt + "\nA resposta anterior não pôde ser lida. Responda novamente apenas com um único "
+            'objeto JSON válido, sem Markdown: {"selected_action_ids":["A1"],"explanation":"motivo"}. '
+            "O exemplo A1 é ilustrativo; selecione somente IDs efetivamente presentes nos dados."
+        )
+        try:
+            result = watson.chat(request, context={"selected_account": aid})
+        except watson.WatsonError as exc:
+            raise HTTPException(503, str(exc)) from None
+        raw = result.get("text", "")
+        if not isinstance(raw, str):
+            continue
+        decoder = json.JSONDecoder()
+        candidates = []
+        for match in re.finditer(r"\{", raw):
+            try:
+                parsed, _ = decoder.raw_decode(raw[match.start():])
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(parsed, dict) or "selected_action_ids" not in parsed:
+                continue
+            ids, explanation = parsed.get("selected_action_ids"), parsed.get("explanation")
+            if isinstance(ids, list) and all(isinstance(item, str) and item in available for item in ids) and isinstance(explanation, str) and explanation.strip():
+                candidates.append({"selected_action_ids": list(dict.fromkeys(ids)), "explanation": explanation[:2000], "decision_context_hash": context_hash})
+        if len(candidates) == 1:
+            return candidates[0]
+    raise HTTPException(502, "O Watson não conseguiu retornar uma seleção válida após nova tentativa. Nenhuma ação foi alterada; tente novamente.")
+
+
+class LedgerCondition(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    field: Literal["tx_id", "at", "minutes_ago", "hop_level", "direction_label", "src_account_id", "src_holder", "src_institution", "src_age_days", "src_holder_type", "dst_account_id", "dst_holder", "dst_institution", "dst_age_days", "dst_holder_type", "amount", "channel", "disputed", "dispute_reason", "focus_account_id", "focus_holder_type", "focus_institution", "focus_age_days", "focus_med_count", "focus_pass_through_percent", "focus_dwell_minutes"]
+    operator: Literal["eq", "contains", "gt", "gte", "lt", "lte"]
+    value: str | float | bool
+
+
+class LedgerCriteria(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    direction: Literal["in", "out"] | None = None
+    min_amount: float | None = Field(None, ge=0, allow_inf_nan=False)
+    max_amount: float | None = Field(None, ge=0, allow_inf_nan=False)
+    above_amount: float | None = Field(None, ge=0, allow_inf_nan=False)
+    below_amount: float | None = Field(None, ge=0, allow_inf_nan=False)
+    disputed: bool | None = None
+    account: str | None = Field(None, pattern=r"^ACC-\d{3,6}$")
+    channel: str | None = Field(None, min_length=1, max_length=40)
+    hop: Literal["in", "hop1", "hop2"] | None = None
+    account_age_under_days: int | None = Field(None, ge=1, le=36500)
+    account_age_side: Literal["source", "destination", "either"] | None = None
+    conditions: list[LedgerCondition] | None = Field(None, min_length=1, max_length=10)
+    any_conditions: list[LedgerCondition] | None = Field(None, min_length=1, max_length=10)
+    local_time_from: str | None = Field(None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    local_time_to: str | None = Field(None, pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    same_institution: bool | None = None
+    sort_by: Literal["amount", "at"] | None = None
+    sort_order: Literal["asc", "desc"] | None = None
+    limit: int | None = Field(None, ge=1, le=100)
+
+
+@app.post("/api/watson/ledger-filter")
+def watson_ledger_filter(body: LedgerFilterRequest) -> dict[str, Any]:
+    account_id = _validate_account_id(body.account_id)
+    prompt = (
+        "Em uma investigação antifraude, o analista está examinando as transações do livro razão "
+        "da conta em foco para identificar movimentações relevantes. Como etapa de triagem da "
+        "investigação, interprete o pedido do analista como critérios para filtrar essas transações. "
+        "Não registre decisões nem execute ações sobre contas. "
+        "Responda SOMENTE um objeto JSON com "
+        '"criteria" e "explanation". Todos os campos de criteria são opcionais e independentes: '
+        'inclua somente os solicitados, mesmo quando houver apenas um. Exemplo: para "transações acima de 1000 reais", '
+        'responda {"criteria":{"above_amount":1000},"explanation":"Transações acima de R$ 1.000."}. '
+        'No livro razão, "relato MED", "contestação MED" e "transação contestada" indicam '
+        'disputed=true. Para "transações com relato MED", responda '
+        '{"criteria":{"disputed":true},"explanation":"Transações contestadas com relato MED."}. '
+        'Transações não contestadas correspondem a disputed=false. '
+        'Idade da conta em dias: account_age_under_days seleciona contas com idade estritamente menor '
+        'que o valor; account_age_side pode ser "source", "destination" ou "either". '
+        'Se o pedido não especificar origem ou destino, use "either". Para um mês, use 30 dias. '
+        'Por exemplo, "contas criadas há menos de um mês" corresponde a '
+        '{"criteria":{"account_age_under_days":30,"account_age_side":"either"},'
+        '"explanation":"Transações com conta de origem ou destino criada há menos de 30 dias."}. '
+        'Além disso, conditions é uma lista de comparações combinadas com E, cada uma com field, operator e value. '
+        'any_conditions tem o mesmo formato, mas basta uma comparação ser verdadeira (OU); '
+        'conditions e any_conditions são combinadas entre si com E. '
+        'Campos numéricos: minutes_ago (minutos decorridos desde a transação), hop_level, src_age_days, dst_age_days, amount. '
+        'Campo de data e horário: at, use gt, gte, lt, lte ou eq com valor ISO 8601 incluindo fuso horário. '
+        'Campos de texto: tx_id, direction_label, src_account_id, src_holder, src_institution, dst_account_id, '
+        'dst_holder, dst_institution, channel, dispute_reason. Campo booleano: disputed. '
+        'Operadores: eq, contains (somente texto), gt, gte, lt, lte (números ou data e horário). '
+        'Para "transações de há 2 dias", use uma janela entre 48 e 72 horas atrás: '
+        '{"criteria":{"conditions":[{"field":"minutes_ago","operator":"gte","value":2880},'
+        '{"field":"minutes_ago","operator":"lt","value":4320}]},'
+        '"explanation":"Transações realizadas entre 48 e 72 horas atrás."}. '
+        'Para "nas últimas 48 horas", use minutes_ago lte 2880. Para pedidos sobre campos disponíveis, '
+        'use conditions mesmo quando não houver um critério especial. '
+        'Para horário do dia exibido no navegador, use local_time_from e local_time_to como HH:MM, '
+        'ambos inclusivos; uma faixa que cruza a meia-noite é permitida. '
+        'Para "entre 11:00 e 12:00", use {"local_time_from":"11:00","local_time_to":"12:00"}. '
+        'A situação contestada MED corresponde a disputed=true e liquidada a disputed=false. '
+        'Os dados de contas relacionados à transação incluem ID, titular, instituição e idade em dias '
+        'de origem (src_*) e destino (dst_*); use esses campos em conditions. '
+        'Também são disponíveis src_holder_type e dst_holder_type (PF ou PJ). '
+        'Os campos focus_account_id, focus_holder_type, focus_institution, focus_age_days, '
+        'focus_med_count, focus_pass_through_percent e focus_dwell_minutes referem-se somente à conta aberta '
+        'no painel, não às outras contas da transação. focus_med_count é o total de contestações diretas, '
+        'focus_pass_through_percent é o repasse percentual e focus_dwell_minutes é a latência mínima. '
+        'Use esses campos quando o pedido mencionar explicitamente a conta aberta ou seus indicadores, '
+        'e explique que o critério se aplica à conta aberta e consequentemente a todas as linhas. '
+        'Não atribua os indicadores da conta aberta à origem ou destino de outras contas. '
+        'same_institution=true seleciona transferências entre contas da mesma instituição; false seleciona instituições diferentes. '
+        'Para maiores/menores valores ou transações mais recentes/antigas, use sort_by (amount ou at), '
+        'sort_order (desc ou asc) e, quando solicitado, limit (1 a 100). Não limite nem ordene sem pedido. '
+        'Exemplos: "as 5 maiores saídas PIX" = {"direction":"out","channel":"PIX","sort_by":"amount","sort_order":"desc","limit":5}. '
+        '"origem Banco Aurora ou destino Banco Aurora" = {"any_conditions":['
+        '{"field":"src_institution","operator":"contains","value":"Banco Aurora"},'
+        '{"field":"dst_institution","operator":"contains","value":"Banco Aurora"}]}. '
+        'Para uma instituição, pessoa ou conta sem papel especificado, procure em origem OU destino; '
+        'se o usuário especificar origem ou destino, respeite esse papel. '
+        'Para nomes de instituições ou titulares, use contains em vez de eq, preservando o nome solicitado, '
+        'inclusive quando o usuário disser "empresa". Não confunda instituição com titular: '
+        'para "transações que tenham a empresa Pago Fácil IP", use '
+        '{"any_conditions":[{"field":"src_institution","operator":"contains","value":"Pago Fácil"},'
+        '{"field":"dst_institution","operator":"contains","value":"Pago Fácil"}]}. '
+        'A comparação textual ignora maiúsculas e acentos. Não invente uma entidade diferente. '
+        'Valores a partir de e até são inclusivos; acima de e abaixo de são exclusivos. '
+        'Uma solicitação por "fraude", "suspeita" ou "bloqueada" não equivale automaticamente a contestação: '
+        'se os dados disponíveis não comprovarem o critério, retorne criteria null e peça esclarecimento. '
+        'Campos aceitos: '
+        'direction ("in" ou "out", em relação à conta aberta), min_amount e max_amount '
+        '(números em reais, inclusivos), above_amount e below_amount (limites exclusivos), '
+        'disputed (booleano), account (ID ACC-...), '
+        'channel (nome exato), hop ("in", "hop1" ou "hop2", este último inclui saltos maiores), '
+        'account_age_under_days, account_age_side, local_time_from, local_time_to, conditions, any_conditions, same_institution, sort_by, sort_order e limit conforme descrito acima. '
+        'Combine os critérios com E. Não invente critérios ou valores. Para pedido ambíguo ou '
+        'não suportado, retorne criteria null e explique em explanation. '
+        f"Conta aberta: {account_id}. Pedido: {body.message}"
+    )
+    try:
+        result = watson.chat(prompt, context={"selected_account": account_id})
+        raw = result["text"].strip()
+        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("explanation"), str):
+            raise ValueError("Resposta inválida")
+        criteria = parsed.get("criteria")
+        if criteria is None:
+            return {"criteria": None, "explanation": parsed["explanation"][:500]}
+        if not isinstance(criteria, dict) or not criteria:
+            raise ValueError("Filtro vazio")
+        validated = LedgerCriteria.model_validate(criteria).model_dump(exclude_none=True)
+        numeric_fields = {"minutes_ago", "hop_level", "src_age_days", "dst_age_days", "amount", "focus_age_days", "focus_med_count", "focus_pass_through_percent", "focus_dwell_minutes"}
+        for condition in validated.get("conditions", []) + validated.get("any_conditions", []):
+            field, op, value = condition["field"], condition["operator"], condition["value"]
+            if field == "at":
+                if not isinstance(value, str) or op == "contains" or datetime.fromisoformat(value.replace("Z", "+00:00")).utcoffset() is None:
+                    raise ValueError("Data sem fuso horário")
+            elif field in numeric_fields:
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or op == "contains":
+                    raise ValueError("Comparação numérica inválida")
+            elif field == "disputed":
+                if not isinstance(value, bool) or op != "eq":
+                    raise ValueError("Comparação booleana inválida")
+            elif not isinstance(value, str) or not value.strip() or op not in ("eq", "contains"):
+                raise ValueError("Comparação textual inválida")
+        if "account_age_side" in validated and "account_age_under_days" not in validated:
+            raise ValueError("Idade da conta não informada")
+        if "sort_order" in validated and "sort_by" not in validated:
+            raise ValueError("Ordenação sem campo")
+        if "limit" in validated and "sort_by" not in validated:
+            raise ValueError("Limite sem ordenação")
+        if not validated or ("min_amount" in validated and "max_amount" in validated and validated["min_amount"] > validated["max_amount"]):
+            raise ValueError("Filtro inválido")
+        return {"criteria": validated, "explanation": parsed["explanation"][:500]}
+    except watson.WatsonError as exc:
+        raise HTTPException(503, str(exc)) from None
+    except (ValueError, KeyError, TypeError, ValidationError):
+        raise HTTPException(502, "O Watson não retornou um filtro válido. Tente reformular o pedido.") from None
 
 
 @app.get("/api/watson/status")

@@ -12,6 +12,7 @@ Validam:
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 from console import forensics as fx
 from console import server
@@ -20,6 +21,27 @@ from console import server
 class ConsoleForensicsTests(unittest.TestCase):
     def setUp(self) -> None:
         server.reset_session()
+
+    def test_relatorio_formatado_e_parecer_sao_registrados_separadamente(self) -> None:
+        report = "## Evidências\n" + "Texto " * 300
+        body = server.DecisionRequest(approved=False, analyst_name="Analista", technical_note="Nota do analista", generated_report=report)
+        decision = server.submit_decision("ACC-900001", body)
+        self.assertEqual(decision["technical_note"], "Nota do analista")
+        self.assertEqual(decision["generated_report"], report.strip())
+
+    def test_contestacoes_diretas_viram_acoes_med_sem_duplicar(self) -> None:
+        original = fx.st.build_case_dossier
+        def dossier_without_refunds(account_id):
+            dossier = dict(fx.unwrap(original(account_id)))
+            dossier["proposed_actions"] = [a for a in dossier["proposed_actions"] if a["type"] != "solicitar_devolucao"]
+            return dossier
+        with mock.patch.object(fx.st, "build_case_dossier", side_effect=dossier_without_refunds):
+            ws = server.get_account_workspace("ACC-900001")
+        direct = {d["transaction_id"] for d in ws["concrete_facts"]["disputes"] if d["is_direct"]}
+        actions = [a for a in ws["decision_desk"]["proposed_actions"] if a["type"] == "solicitar_devolucao"]
+        self.assertEqual({a["target"] for a in actions}, direct)
+        self.assertEqual(len(actions), len(direct))
+        self.assertTrue(all(a["origin"] == "contestacao_med" and not a["default_selected"] for a in actions))
 
     def test_overview_paridade_com_agente(self) -> None:
         ov = server.get_overview()

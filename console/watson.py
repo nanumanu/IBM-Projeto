@@ -116,19 +116,24 @@ def chat(message: str, thread_id: str | None = None, context: dict[str, Any] | N
     url = f"{cfg['instance_url']}/v1/orchestrate/{cfg['agent_id']}/chat/completions"
 
     with httpx.Client(timeout=httpx.Timeout(120.0, connect=15.0)) as client:
-        headers = {"Authorization": f"Bearer {_iam_token(client, cfg['api_key'])}", "Content-Type": "application/json"}
-        if thread_id:
-            headers["X-IBM-THREAD-ID"] = thread_id
         try:
+            headers = {"Authorization": f"Bearer {_iam_token(client, cfg['api_key'])}", "Content-Type": "application/json"}
+            if thread_id:
+                headers["X-IBM-THREAD-ID"] = thread_id
             res = client.post(url, json=payload, headers=headers)
         except httpx.TimeoutException:
-            raise WatsonError("O agente demorou demais para responder. Tente de novo.") from None
+            raise WatsonError("A conexão com o Watson demorou demais. Tente novamente.") from None
+        except httpx.RequestError:
+            raise WatsonError("Não foi possível conectar ao Watson. Verifique a conexão e tente novamente.") from None
         if res.status_code == 401:
             _token["value"] = None
             raise WatsonError("Token do Orchestrate expirado ou inválido. Tente de novo.")
         if res.status_code >= 400:
             raise WatsonError(f"O Orchestrate respondeu com erro {res.status_code}.")
-        body = res.json()
+        try:
+            body = res.json()
+        except ValueError:
+            raise WatsonError("O Watson retornou uma resposta inválida. Tente novamente.") from None
 
     # O modelo às vezes escreve "ACC‑900001" com hífen não separável; normaliza para o grafo achar a conta
     text = (extract_text(body) or "O agente não devolveu texto.").replace("‑", "-").replace("‐", "-")

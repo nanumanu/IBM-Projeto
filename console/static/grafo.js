@@ -2,6 +2,84 @@
   "use strict";
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const aiLoadingDots = '<span class="ai-loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>';
+  function cleanDecisionText(text) {
+    return String(text || "").split(/\r?\n/).map((line) => line
+      .replace(/\s*\((?:(?:só|somente|apenas)\s+serão\s+executadas?\s+(?:com|após|mediante)\s+(?:a\s+)?|(?:só|somente|apenas)\s+para\s+)(?:aprovação|autorização)[^)]*\)/gi, "")
+      .replace(/\*\*\s*força(?:\s+do\s+sinal)?\s*:\s*\d+(?:[.,]\d+)?\s*%\s*\*\*/gi, "")
+      .replace(/\*\*\s*força(?:\s+do\s+sinal)?\s*:?\s*\*\*\s*:?\s*\d+(?:[.,]\d+)?\s*%/gi, "")
+      .replace(/\bforça(?:\s+do\s+sinal)?\s*:\s*\d+(?:[.,]\d+)?\s*%/gi, "")
+      .replace(/\s*·\s*(?=\s*$)/g, "").trimEnd()).filter((line) => {
+      const plain = line.replace(/[*_#]/g, "").trim();
+      const isRequest = /^(?:analista[, :]\s*)?(?:aguardando|aguardo|aguardamos|aguarda(?:m)?|esperando|espero|esperamos|solicitamos|solicito|por favor|você|voce|aprova|rejeita|deseja|confirme|autorize|valide|revise)\b/i.test(plain) && /aprova|rejei|autoriza|valida|decis|ações|caso/i.test(plain);
+      return !isRequest && !/^(?:as )?ações acima aguardam autorização humana[.!]?$/i.test(plain);
+    }).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+  function renderReportMarkdown(text) {
+    const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+    const inline = (value) => esc(value).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/__(.+?)__/g, "<strong>$1</strong>");
+    const out = [];
+    let list = false;
+    const closeList = () => { if (list) { out.push("</ul>"); list = false; } };
+    for (let i = 0; i < lines.length; i++) {
+      const line = cleanDecisionText(lines[i].replace(/[█▓▒░▉▊▋▌▍▎▏■□]{2,}/g, "")).trim();
+      if (!line) { closeList(); continue; }
+      if (!cleanDecisionText(line)) { closeList(); continue; }
+      let separatorIndex = i + 1;
+      while (separatorIndex < lines.length && !lines[separatorIndex].trim()) separatorIndex++;
+      if (/^\|/.test(line) && separatorIndex < lines.length && /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[separatorIndex])) {
+        closeList();
+        const cells = (row) => row.replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim());
+        const allHeaders = cells(line);
+        const included = allHeaders.map((cell, index) => ({ cell, index })).filter(({ cell }) => !/^(?:força|força do sinal|intensidade|intensidade do sinal)$/i.test(cell.replace(/[*_`]/g, "").trim()));
+        const header = included.map(({ cell }) => inline(cell)); i = separatorIndex;
+        let table = `<table><thead><tr>${header.map((cell) => `<th>${cell}</th>`).join("")}</tr></thead><tbody>`;
+        while (i + 1 < lines.length) {
+          let next = i + 1;
+          while (next < lines.length && !lines[next].trim()) next++;
+          if (next >= lines.length || !/^\s*\|/.test(lines[next])) break;
+          i = next; const row = cells(cleanDecisionText(lines[i]).trim());
+          table += `<tr>${included.map(({ index }) => `<td>${inline(row[index] || "")}</td>`).join("")}</tr>`;
+        }
+        out.push(`${table}</tbody></table>`); continue;
+      }
+      const heading = line.match(/^#{1,6}\s+(.+)$/);
+      if (heading && /^(?:contenção e preservação|recuperação med)$/i.test(heading[1].replace(/[*_]/g, "").trim())) { closeList(); continue; }
+      if (heading) { closeList(); out.push(`<h4>${inline(heading[1])}</h4>`); continue; }
+      const boldHeading = line.match(/^\*\*(Dossiê do caso[^*]*|Evidências(?: identificadas)?|Rastro do dinheiro|Para onde foi o dinheiro que entrou|Conclusão(?: da investigação)?)\*\*\s*$/i);
+      if (boldHeading) { closeList(); out.push(`<h4>${inline(boldHeading[1])}</h4>`); continue; }
+      if (/^(?:Dossiê do caso\b|Evidências(?: identificadas)?\s*$|Rastro(?:reamento)? do dinheiro\s*$|Para onde foi o dinheiro que entrou\s*$|Ações(?: propostas)?\s*$|Conclusão(?: da investigação)?\s*$|Resumo quantitativo(?: das ações)?\s*$)/i.test(line)) { closeList(); out.push(`<h4>${inline(line)}</h4>`); continue; }
+      const item = line.match(/^(?:[-*•]|\d+[.)])\s+(.+)$/);
+      if (item) { if (!list) { out.push("<ul>"); list = true; } out.push(`<li>${inline(item[1])}</li>`); continue; }
+      closeList();
+      if (/^[-*_]{3,}$/.test(line)) continue;
+      out.push(`<p>${inline(line)}</p>`);
+    }
+    closeList();
+    return out.join("");
+  }
+  function editorToMarkdown(editor) {
+    function convert(node) {
+      if (node.nodeType === Node.TEXT_NODE) return node.nodeValue || "";
+      if (node.nodeType !== Node.ELEMENT_NODE) return "";
+      const tag = node.tagName.toLowerCase();
+      const children = () => Array.from(node.childNodes, convert).join("");
+      if (tag === "br") return "\n";
+      if (tag === "strong" || tag === "b") return `**${children()}**`;
+      if (/^h[1-6]$/.test(tag)) return `\n\n## ${children().trim()}\n\n`;
+      if (tag === "li") return `- ${children().trim()}\n`;
+      if (tag === "ul" || tag === "ol") return `\n${children()}\n`;
+      if (tag === "table") {
+        const rows = Array.from(node.querySelectorAll("tr")).map((row) => Array.from(row.children).filter((cell) => /^(TH|TD)$/.test(cell.tagName)).map((cell) => convert(cell).trim().replace(/\|/g, "\\|").replace(/\n/g, " ")));
+        if (!rows.length) return "";
+        const line = (cells) => `| ${cells.join(" | ")} |`;
+        return `\n\n${line(rows[0])}\n${line(rows[0].map(() => "---"))}\n${rows.slice(1).map(line).join("\n")}\n\n`;
+      }
+      if (tag === "p" || tag === "div") return `\n\n${children()}\n\n`;
+      return children();
+    }
+    return Array.from(editor.childNodes, convert).join("").replace(/\n{3,}/g, "\n\n").trim();
+  }
   const NUM = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
   const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
   const scoreTone = (score) => score >= 85 ? "critical" : score >= 60 ? "warning" : "safe";
@@ -119,31 +197,29 @@
       svg.setAttribute("viewBox", state.view.box.join(" "));
     }
   }
-  let focusTimer = null;
-  function focusGraphNode(id, { zoom = false } = {}) {
+  function fitGraphNodes() {
     const svg = $("#graph-canvas .viz-svg");
-    const node = [...document.querySelectorAll("#graph-canvas .g-node[data-node-select]")].find((element) => element.dataset.nodeSelect === id);
-    if (!svg || !node || !state.view) return;
-    const box = state.view.box;
-    if (zoom) {
-      const targetWidth = Math.min(box[2], state.view.initial[2] * 0.9);
-      const factor = targetWidth / box[2];
-      box[2] *= factor;
-      box[3] *= factor;
-      svg.setAttribute("viewBox", box.join(" "));
-    }
-    const svgMatrix = svg.getScreenCTM(), nodeMatrix = node.getScreenCTM();
-    if (!svgMatrix || !nodeMatrix) return;
-    const bounds = node.getBBox();
-    const inverse = svgMatrix.inverse();
-    const center = new DOMPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2).matrixTransform(inverse.multiply(nodeMatrix));
-    const canvasBounds = svg.getBoundingClientRect();
-    const inspectorBounds = $("#context-inspector").getBoundingClientRect();
-    const visibleRight = inspectorBounds.left > canvasBounds.left && inspectorBounds.left < canvasBounds.right ? inspectorBounds.left : canvasBounds.right;
-    const visibleCenter = new DOMPoint((canvasBounds.left + visibleRight) / 2, (canvasBounds.top + canvasBounds.bottom) / 2).matrixTransform(inverse);
-    box[0] += center.x - visibleCenter.x;
-    box[1] += center.y - visibleCenter.y;
-    svg.setAttribute("viewBox", box.join(" "));
+    if (!svg || !state.view) return;
+    const nodes = [...svg.querySelectorAll(".g-node")];
+    if (!nodes.length) return;
+    const bounds = nodes.map((node) => {
+      const box = node.getBBox();
+      const matrix = node.transform.baseVal.consolidate()?.matrix;
+      if (!matrix) return null;
+      const corners = [
+        new DOMPoint(box.x, box.y), new DOMPoint(box.x + box.width, box.y),
+        new DOMPoint(box.x, box.y + box.height), new DOMPoint(box.x + box.width, box.y + box.height),
+      ].map((point) => point.matrixTransform(matrix));
+      return { left: Math.min(...corners.map((point) => point.x)), right: Math.max(...corners.map((point) => point.x)), top: Math.min(...corners.map((point) => point.y)), bottom: Math.max(...corners.map((point) => point.y)) };
+    }).filter(Boolean);
+    if (!bounds.length) return;
+    const padding = 28;
+    const left = Math.min(...bounds.map((box) => box.left)) - 55;
+    const right = Math.max(...bounds.map((box) => box.right)) + padding;
+    const top = Math.min(...bounds.map((box) => box.top)) - padding;
+    const bottom = Math.max(...bounds.map((box) => box.bottom)) + padding;
+    state.view.box = [left, top, right - left, bottom - top];
+    svg.setAttribute("viewBox", state.view.box.join(" "));
   }
   async function openAccount(id, { fitGraph = false } = {}) {
     if (!/^ACC-\d{3,6}$/.test(id)) return;
@@ -178,6 +254,18 @@
   let contextMode = null;
   let timelineSelected = null;
   let ledgerFilter = "all";
+  let ledgerSubtab = "transactions";
+  let ledgerWatsonFilter = null;
+  let ledgerWatsonMessage = "";
+  let ledgerWatsonStatus = "";
+  let ledgerWatsonBusy = false;
+  let ledgerWatsonRequest = 0;
+  const riskHypotheses = new Map();
+  const decisionAnalyses = new Map();
+  const selectionRevisions = new Map();
+  const decisionReportsPending = new Set();
+  const decisionGeneratedReports = new Map();
+  let decisionSubtab = "actions";
   let activeSignal = null;
   const inspector = $("#context-inspector");
   const number = (v) => v == null ? "A confirmar" : NUM.format(v);
@@ -186,7 +274,63 @@
   const row = (name, value) => `<tr><th scope="row">${esc(name)}</th><td>${esc(value)}</td></tr>`;
   const table = (rows) => `<table class="context-table"><tbody>${rows.join("")}</tbody></table>`;
   const section = (title, content, calculated = false) => `<div class="ep-box ${calculated ? "ep-calc context-calculated" : "ep-fact context-facts"}"><div class="ep-head"><span class="epistemic-badge ${calculated ? "epistemic-calc" : "epistemic-fact"}">${calculated ? "ƒ" : "■"} ${esc(title)}</span></div><div class="context-section-content">${content}</div></div>`;
+  async function generateDecisionSuggestion(accountId) {
+    if (decisionAnalyses.get(accountId)?.busy) return;
+    const originalSelection = [...(state.selectedActionsByAcc[accountId] || [])].sort().join("\n");
+    const originalRevision = selectionRevisions.get(accountId) || 0;
+    const originalContext = state.workspaces[accountId]?.decision_context_hash;
+    if (inspected?.account_id === accountId && contextTab === "decisao") saveDecisionDraft();
+    decisionAnalyses.set(accountId, { busy: true });
+    if (inspected?.account_id === accountId && contextTab === "decisao" && contextMode !== "statement") renderDecisionSection();
+    try {
+      const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/decision/suggest`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision_context_hash: originalContext || null }) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || `Erro ${response.status}`);
+      const currentSelection = [...(state.selectedActionsByAcc[accountId] || [])].sort().join("\n");
+      const available = new Set((state.workspaces[accountId]?.decision_desk.proposed_actions || []).map((action) => action.action_id));
+      if (state.workspaces[accountId]?.decision_desk.decision) {
+        decisionAnalyses.set(accountId, { text: "O caso já foi decidido; a sugestão não foi aplicada." });
+      } else if (currentSelection !== originalSelection || (selectionRevisions.get(accountId) || 0) !== originalRevision) {
+        decisionAnalyses.set(accountId, { text: "A seleção foi alterada durante a análise. Sua seleção foi preservada; peça outra sugestão se desejar." });
+      } else if (!originalContext || data.decision_context_hash !== originalContext || state.workspaces[accountId]?.decision_context_hash !== originalContext) {
+        throw new Error("Os dados do caso mudaram durante a análise. Sua seleção foi preservada; reabra a conta e tente novamente.");
+      } else if (!Array.isArray(data.selected_action_ids) || data.selected_action_ids.some((id) => !available.has(id))) {
+        throw new Error("A resposta contém ações que não estão mais disponíveis. Sua seleção foi preservada.");
+      } else {
+        state.selectedActionsByAcc[accountId] = new Set(data.selected_action_ids);
+        const explanation = String(data.explanation || "")
+          .replace(/\bevidence_by_action\b/gi, "as evidências de cada ação")
+          .replace(/\btransactions_in_trace\b/gi, "o rastro das transações")
+          .replace(/\bdisputes_in_trace\b/gi, "as contestações identificadas")
+          .replace(/\bcascade_layers\b/gi, "o caminho dos recursos");
+        decisionAnalyses.set(accountId, { text: cleanDecisionText(explanation) || (data.selected_action_ids.length ? "" : "Nenhuma ação selecionada pelo Watson.") });
+      }
+    } catch (error) {
+      decisionAnalyses.set(accountId, { text: `Não foi possível consultar o Watson: ${error.message}` });
+    }
+    if (contextTab === "decisao" && contextMode !== "statement" && inspected?.account_id === accountId) { saveDecisionDraft(); renderDecisionSection(); }
+  }
+  async function generateRiskHypothesis(accountId) {
+    if (riskHypotheses.get(accountId)?.busy) return;
+    riskHypotheses.set(accountId, { busy: true });
+    if (contextTab === "risco" && contextMode !== "statement" && inspected?.account_id === accountId) renderContext();
+    try {
+      const message = `Para a conta ${accountId}, analise uma hipótese alternativa legítima para o padrão observado. Responda de forma concisa em texto simples, sem HTML ou Markdown, com exatamente três parágrafos identificados assim: "Hipótese Alternativa:" (uma explicação plausível), "Coisas que enfraquecem a hipótese:" (evidências contrárias ou dados ausentes) e "Outros Fatores de Risco:" (riscos presentes nos dados além dos já considerados na pontuação; se não houver dados suficientes, diga isso). Não invente fatos e não registre nenhuma decisão.`;
+      const response = await fetch("/api/watson/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message, selected_account: accountId }) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || `Erro ${response.status}`);
+      const text = String(data.text || "O Watson não devolveu uma hipótese.")
+        .replace(/<[^>]*>/g, " ")
+        .replace(/\*\*|__|`|^\s*#{1,6}\s*/gm, "")
+        .replace(/[^\S\r\n]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+      riskHypotheses.set(accountId, { text });
+    } catch (error) {
+      riskHypotheses.set(accountId, { text: `Não foi possível gerar a hipótese: ${error.message}` });
+    }
+    if (contextTab === "risco" && contextMode !== "statement" && inspected?.account_id === accountId) renderContext();
+  }
   async function inspectAccount(id) {
+    if (id !== state.selected) { ledgerWatsonFilter = null; ledgerWatsonMessage = ""; ledgerWatsonStatus = ""; ledgerWatsonBusy = false; ledgerWatsonRequest++; if (ledgerFilter === "watson") ledgerFilter = "all"; }
     const request = ++inspectRequest;
     lastInspected = { graph: state.current, account: id };
     actionHoverFilter = null;
@@ -194,6 +338,7 @@
     timelineSelected = null;
     state.selected = id; state.graphFilter = null; activeSignal = null; contextMode = null;
     const layout = $(".graph-layout");
+    const openingInspector = inspector.hidden || layout.classList.contains("context-rail-closed");
     if (inspector.hidden) {
       layout.classList.add("inspector-open", "context-rail-closed");
       inspector.hidden = false;
@@ -208,17 +353,12 @@
     $("#context-identity").textContent = `Carregando ${id}…`;
     $("#context-body").textContent = "Carregando dados da conta…";
     renderGraph();
-    focusGraphNode(id, { zoom: true });
-    clearTimeout(focusTimer);
-    focusTimer = setTimeout(() => {
-      if (state.selected === id && !layout.classList.contains("context-rail-closed")) focusGraphNode(id);
-      focusTimer = null;
-    }, 650);
+    if (openingInspector && ["financeiro", "risco", "med"].includes(contextTab)) fitGraphNodes();
     try {
       const ws = await api(`/api/accounts/${encodeURIComponent(id)}/workspace`);
       if (request !== inspectRequest) return;
       state.workspaces[id] = ws; inspected = ws;
-      if (!state.selectedActionsByAcc[id]) state.selectedActionsByAcc[id] = new Set(ws.decision_desk.proposed_actions.filter((action) => action.default_selected).map((action) => action.action_id));
+      if (!state.selectedActionsByAcc[id]) state.selectedActionsByAcc[id] = new Set();
       renderContext();
       renderTimeline();
     } catch (err) {
@@ -231,7 +371,7 @@
     const facts = inspected.concrete_facts, a = facts.account, led = facts.ledger_summary_24h;
     const c = inspected.calculated_metrics, d = c.dwell_time, dist = c.inflow_distribution, cascade = c.cascade_recovery;
     const netWindow = led.inbound_total - led.outbound_total;
-    $("#context-identity").innerHTML = `<div class="context-name"><h2>${esc(a.holder)}</h2><span class="score-pill ${scoreTone(c.score)}">Score ${number(c.score)}/100</span></div><div class="context-meta"><span class="insp-acc-id">${esc(a.account_id)}</span> · ${esc(a.holder_type)} · ${esc(a.institution_name)}</div><div class="context-indicators"><span class="mini-tag">${number(a.age_days)} dias</span>${led.direct_disputes_count ? `<span class="mini-tag tag-disp">⚑ ${number(led.direct_disputes_count)} MED</span>` : ""}<span class="mini-tag">Repasse ${number(c.pass_through.percent)}%</span>${d.min_lag_minutes !== null ? `<span class="mini-tag">Dwell ${number(d.min_lag_minutes)}m</span>` : ""}</div><p class="context-hypothesis"><strong>Hipótese investigativa:</strong> ${esc(c.typology.label)}</p>`;
+    $("#context-identity").innerHTML = `<div class="context-name"><h2>${esc(a.holder)}</h2><span class="score-pill ${scoreTone(c.score)}">Score ${number(c.score)}/100</span></div><div class="context-meta"><span class="insp-acc-id">${esc(a.account_id)}</span> · ${esc(a.holder_type)} · ${esc(a.institution_name)}</div><div class="context-indicators"><span class="mini-tag">${number(a.age_days)} dias</span>${led.direct_disputes_count ? `<span class="mini-tag tag-disp">⚑ ${number(led.direct_disputes_count)} MED</span>` : ""}<span class="mini-tag">Repasse ${number(c.pass_through.percent)}%</span>${d.min_lag_minutes !== null ? `<span class="mini-tag">Dwell ${number(d.min_lag_minutes)}m</span>` : ""}<span class="context-hypothesis"><strong>Hipótese:</strong> ${esc(c.typology.label)}</span></div>`;
     document.querySelectorAll("[data-context-tab]").forEach((b) => { const active = b.dataset.contextTab === contextTab; b.setAttribute("aria-selected", String(active)); b.classList.toggle("active", active); });
     const pct = (v) => v == null ? "A confirmar" : `${number(v)}%`;
     let html = "";
@@ -249,8 +389,11 @@
       html = `<div class="ep-box ep-fact context-facts"><div class="ep-head"><span class="epistemic-badge epistemic-fact">■ Dados Concretos</span></div>` + table([row("Créditos brutos", money(led.inbound_total)), row("Débitos brutos", money(led.outbound_total)), row("Saldo líquido na janela", money(netWindow), "Diferença na janela de 24h; não é saldo disponível."), row("Transferências recebidas", number(led.inbound_tx_count)), row("Transferências enviadas", number(led.outbound_tx_count)), row("Instituições de origem", number(dist.distinct_institutions)), row("Histórico prévio (30 dias)", money(facts.prior_history_30d.inbound_total), "Total de créditos anteriores na janela histórica.")]) + `</div><div class="ep-box ep-calc context-calculated"><div class="ep-head"><span class="epistemic-badge epistemic-calc">ƒ Dados Calculados</span></div>` + table([row("Taxa de repasse", pct(c.pass_through.percent), c.pass_through.formula), row("Permanência média (FIFO)", minutes(d.fifo_avg_minutes), d.formula), row("Latência mínima", minutes(d.min_lag_minutes), d.formula), row("Dispersão das entradas (CV)", pct(dist.cv_percent), dist.formula), row("Janela de rajada", minutes(d.burst_duration_minutes), "Intervalo entre a primeira e a última entrada na janela."), row("Volume contestado", led.inbound_total > 0 ? pct(100 * led.direct_disputes_total / led.inbound_total) : "A confirmar", "Valor das contestações diretas dividido pelos créditos de 24 horas; períodos podem não coincidir.")]) + `</div>`;
     } else if (contextTab === "risco") {
       const alternatives = inspected.forensic_questions.filter((q) => q.tone === "safe" && q.pre_answer);
+      const hypothesis = riskHypotheses.get(a.account_id);
+      const hypothesisText = hypothesis?.text ? esc(hypothesis.text).replace(/(Hipótese Alternativa:|Coisas que enfraquecem a hipótese:|Outros Fatores de Risco:)/gi, "<strong>$1</strong>") : "";
+      const hypothesisControls = `<div class="risk-ai-controls"><span class="ledger-watson-icon" aria-hidden="true">✦</span><span>Explore outra explicação para os sinais da conta.</span><button type="button" class="btn btn-primary" data-generate-hypothesis ${hypothesis?.busy ? "disabled" : ""}>${hypothesis?.busy ? `Gerando ${aiLoadingDots}` : "Gerar hipótese com Watson"}</button></div><div class="risk-ai-result" role="status" aria-live="polite">${hypothesis?.busy ? `Watson está analisando a conta ${aiLoadingDots}` : hypothesisText}</div>`;
       const signalRows = c.signals.map((sig) => `<tr class="context-risk-row ${activeSignal === sig.name ? "active" : ""}" data-context-signal="${esc(sig.name)}"><th scope="row"><button type="button" class="context-signal-link">${esc(sig.label)}</button><div class="context-note">${esc(sig.evidence)}</div></th><td>${number(sig.points_contribution)} / ${number(sig.max_points)} pts</td></tr>`).join("");
-      html = section(`Decomposição do score · ${number(c.score)}/100`, `<p class="context-note context-section-text">Selecione um sinal para destacar as evidências disponíveis no grafo.</p><table class="context-table"><tbody>${signalRows}</tbody></table>`) + section("Hipóteses alternativas legítimas", alternatives.length ? alternatives.map((q) => `<p class="context-section-text">${esc(q.pre_answer)}</p>`).join("") : '<p class="context-note context-section-text">Nenhuma hipótese alternativa identificada nos dados disponíveis. Requer análise.</p>');
+      html = section(`Decomposição do score · ${number(c.score)}/100`, `<p class="context-note context-section-text">Selecione um sinal para destacar as evidências disponíveis no grafo.</p><table class="context-table"><tbody>${signalRows}</tbody></table>`) + section("Hipóteses alternativas legítimas", (alternatives.length ? alternatives.map((q) => `<p class="context-section-text">${esc(q.pre_answer)}</p>`).join("") : '<p class="context-note context-section-text">Nenhuma hipótese alternativa identificada nos dados disponíveis. Requer análise.</p>') + hypothesisControls);
     } else {
       const center = cascade.layers.find((l) => l.hop === 0 && l.account_id === a.account_id);
       const estimate = center && center.eligible_med_block ? center.retained_amount : null;
@@ -328,19 +471,19 @@
     } else if (!savedDecision) {
       const savedDraft = state.draftNotesByAcc[ws.account_id] || "";
       bodyHtml = `
-        <div class="decision-body">
+        <div class="decision-body" data-decision-panel="actions" ${decisionSubtab !== "actions" ? "hidden" : ""}>
           <div class="decision-justification">
             <strong>Fundamentação:</strong> ${esc(shortSummaries[summary] || summary)}
             Saldo líquido (24h): <strong>${BRL.format(ws.concrete_facts.ledger_summary_24h.inbound_total - ws.concrete_facts.ledger_summary_24h.outbound_total)}</strong>.
           </div>
-          <div class="table-scroll" style="max-height:260px;border:1px solid var(--border-subtle);border-radius:6px">
+          <div class="table-scroll decision-actions-table">
             <table class="forensic-table">
+              <colgroup><col style="width:7%"><col style="width:13%"><col style="width:28%"><col style="width:31%"><col style="width:21%"></colgroup>
               <thead>
                 <tr>
-                  <th style="width:36px">Exec.</th>
+                  <th>Exec.</th>
                   <th>ID</th>
                   <th>Ação Proposta</th>
-                  <th>Origem da Regra</th>
                   <th>Justificativa Específica</th>
                   <th class="num">Impacto Financeiro</th>
                 </tr>
@@ -349,7 +492,6 @@
                 ${desk.proposed_actions
                   .map((a) => {
                     const checked = selSet.has(a.action_id);
-                    const isExt = a.origin === "extensao_cascata_med2";
                     const impact =
                       a.type === "bloquear_conta"
                         ? `Preserva ~${BRL.format(a.estimated_preserved || 0)}`
@@ -359,7 +501,6 @@
                       <td><input type="checkbox" data-toggle-action="${esc(a.action_id)}" ${checked ? "checked" : ""} aria-label="Selecionar ${esc(a.action_id)}"></td>
                       <td class="mono"><strong>${esc(a.action_id)}</strong></td>
                       <td><strong>${esc(a.label)}</strong></td>
-                      <td>${isExt ? `<span class="mini-tag tag-med2">Cascata MED 2.0</span>` : `<span class="mini-tag">Agente Decisão</span>`}</td>
                       <td class="small">${esc(a.reason)}</td>
                       <td class="num"><strong style="color:${a.type === "bloquear_conta" ? "var(--green-600)" : "var(--blue-600)"}">${impact}</strong></td>
                     </tr>`;
@@ -383,17 +524,20 @@
             </div>
           </div>
 
+        </div>
+        <div class="decision-body" data-decision-panel="report" ${decisionSubtab !== "report" ? "hidden" : ""}>
+          <div class="decision-report-count">Ações selecionadas: <strong>${selSet.size}/${desk.proposed_actions.length}</strong></div>
           <div class="decision-form-grid">
             <div class="field-group">
               <label for="analyst-name-input">Analista Responsável *</label>
               <input id="analyst-name-input" class="input-text" placeholder="Ex.: Ana Paula · Perícia PLD" maxlength="80" value="${esc(analystStore.get())}">
             </div>
             <div class="field-group">
-              <label for="analyst-note-input">
-                <span>Parecer / Nota Técnica Auditável</span>
-                <button type="button" class="btn-link-corr" id="btn-autodraft-note">✎ Gerar minuta dos quesitos</button>
-              </label>
-              <textarea id="analyst-note-input" class="input-area" placeholder="Registre a fundamentação pericial da decisão (ex.: incompatibilidade cadastral, dwell time e cascata MED 2.0)…">${esc(savedDraft)}</textarea>
+              <div class="decision-report-label">
+                <span>Relatório da decisão</span>
+                <button type="button" class="btn-link-corr" id="btn-safeone-report" ${decisionReportsPending.has(ws.account_id) ? "disabled" : ""}>✦ ${decisionReportsPending.has(ws.account_id) ? `Gerando relatório ${aiLoadingDots}` : "Gerar relatório com Watson"}</button>
+              </div>
+              <div id="analyst-note-input" class="decision-report-preview decision-report-input" contenteditable="true" role="textbox" aria-label="Relatório da decisão" aria-multiline="true" data-placeholder="Digite o texto da decisão…">${renderReportMarkdown(savedDraft)}</div>
             </div>
           </div>
 
@@ -424,6 +568,7 @@
                 ${ok ? ` · Bloqueio estimado na simulação: <strong>${BRL.format(savedDecision.amount_preserved_cascade)}</strong> · Ordens MED simuladas: <strong>${BRL.format(savedDecision.amount_requested_back)}</strong>` : ""}
               </div>
               ${savedDecision.technical_note ? `<div class="small muted" style="margin-top:5px"><strong>Parecer registrado:</strong> "${esc(savedDecision.technical_note)}"</div>` : ""}
+              ${savedDecision.generated_report ? `<div class="decision-report-preview" style="margin-top:10px">${renderReportMarkdown(savedDecision.generated_report)}</div>` : ""}
             </div>
             <div style="display:flex;gap:7px;flex-wrap:wrap">
               ${ok && !notices ? `<button type="button" class="btn btn-primary" id="btn-trigger-notices">✉ Redigir Avisos (Titular e Vítimas)</button>` : ""}
@@ -466,7 +611,11 @@
         </div>`;
     }
 
+    const analysis = decisionAnalyses.get(ws.account_id);
+    const analysisHtml = !savedDecision && desk.proposed_actions.length ? `<div class="decision-ai" data-decision-panel="actions" ${decisionSubtab !== "actions" ? "hidden" : ""}><div class="risk-ai-controls"><span class="ledger-watson-icon" aria-hidden="true">✦</span><span>Selecione as ações para o caso.</span><button type="button" class="btn btn-primary" data-decision-ai ${analysis?.busy ? "disabled" : ""}>${analysis?.busy ? `Analisando ${aiLoadingDots}` : "Sugerir ações com Watson"}</button></div><div class="risk-ai-result" role="status" aria-live="polite">${analysis?.busy ? `Watson está analisando o caso ${aiLoadingDots}` : esc(analysis?.text || "")}</div></div>` : "";
     sec.innerHTML = `
+      ${!savedDecision && desk.proposed_actions.length ? `<div class="decision-subtabs" role="tablist" aria-label="Etapas da decisão"><button type="button" role="tab" data-decision-subtab="actions" aria-selected="${decisionSubtab === "actions"}">Escolher ações</button><button type="button" role="tab" data-decision-subtab="report" aria-selected="${decisionSubtab === "report"}">Relatório</button></div>` : ""}
+      ${analysisHtml}
       ${bodyHtml}
       <div id="decision-status" class="decision-status" role="status"></div>
       <div id="decision-review" class="decision-review" hidden></div>
@@ -481,21 +630,118 @@
     const facts = ws.concrete_facts;
 
       const allTxs = facts.transactions, disputes = facts.disputes;
+      const normalizeSearch = (value) => String(value).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").replace(/\s+/g, " ").trim();
+      const approximateName = (actual, query) => {
+        const source = normalizeSearch(actual), target = normalizeSearch(query);
+        if (source.includes(target)) return true;
+        const words = source.match(/[a-z0-9]+/g) || [], wanted = target.match(/[a-z0-9]+/g) || [];
+        const near = (a, b) => {
+          if (a === b) return true;
+          if (b.length < 5 || Math.abs(a.length - b.length) > 1) return false;
+          let i = 0, j = 0, differences = 0;
+          while (i < a.length && j < b.length) {
+            if (a[i] === b[j]) { i++; j++; continue; }
+            if (++differences > 1) return false;
+            if (a.length >= b.length) i++;
+            if (b.length >= a.length) j++;
+          }
+          return differences + (i < a.length || j < b.length ? 1 : 0) <= 1;
+        };
+        return wanted.length > 0 && wanted.every((word) => words.some((candidate) => near(candidate, word)));
+      };
+      const nodesByAccount = new Map((ws.topology?.nodes || []).map((node) => [node.account_id, node]));
+      const focusFields = {
+        focus_account_id: facts.account.account_id,
+        focus_holder_type: facts.account.holder_type,
+        focus_institution: facts.account.institution_name,
+        focus_age_days: facts.account.age_days,
+        focus_med_count: facts.ledger_summary_24h.direct_disputes_count,
+        focus_pass_through_percent: ws.calculated_metrics.pass_through.percent,
+        focus_dwell_minutes: ws.calculated_metrics.dwell_time.min_lag_minutes,
+      };
+      const matchesWatson = (tx) => {
+        if (!ledgerWatsonFilter) return false;
+        const f = ledgerWatsonFilter, accountId = facts.account.account_id;
+        const time = new Date(tx.at);
+        const timeMinutes = time.getHours() * 60 + time.getMinutes();
+        const clockMinutes = (value) => { const [hours, minutes] = value.split(":").map(Number); return hours * 60 + minutes; };
+        const start = f.local_time_from == null ? null : clockMinutes(f.local_time_from);
+        const end = f.local_time_to == null ? null : clockMinutes(f.local_time_to);
+        const matchesTime = start == null && end == null || Number.isFinite(timeMinutes) && (start != null && end != null && start > end ? timeMinutes >= start || timeMinutes <= end : (start == null || timeMinutes >= start) && (end == null || timeMinutes <= end));
+        const young = (age) => typeof age === "number" && age < f.account_age_under_days;
+        const matchesAge = f.account_age_under_days == null || (f.account_age_side === "source" ? young(tx.src_age_days) : f.account_age_side === "destination" ? young(tx.dst_age_days) : young(tx.src_age_days) || young(tx.dst_age_days));
+        const matchesCondition = ({ field, operator, value }) => {
+          let actual = field === "src_holder_type" ? nodesByAccount.get(tx.src_account_id)?.holder_type : field === "dst_holder_type" ? nodesByAccount.get(tx.dst_account_id)?.holder_type : field.startsWith("focus_") ? focusFields[field] : tx[field];
+          if (actual == null) return false;
+          if (field === "at") { actual = Date.parse(actual); value = Date.parse(value); if (!Number.isFinite(actual) || !Number.isFinite(value)) return false; }
+          if (operator === "eq") return typeof actual === "string" && typeof value === "string" ? normalizeSearch(actual) === normalizeSearch(value) : actual === value;
+          if (operator === "contains") return typeof actual === "string" && (["src_institution", "dst_institution", "src_holder", "dst_holder", "focus_institution"].includes(field) ? approximateName(actual, value) : normalizeSearch(actual).includes(normalizeSearch(value)));
+          if (typeof actual !== "number" || typeof value !== "number") return false;
+          return operator === "gt" ? actual > value : operator === "gte" ? actual >= value : operator === "lt" ? actual < value : operator === "lte" ? actual <= value : false;
+        };
+        const matchesConditions = (f.conditions || []).every(matchesCondition) && (!f.any_conditions || f.any_conditions.some(matchesCondition));
+        const matchesInstitution = f.same_institution == null || (tx.src_institution && tx.dst_institution && (tx.src_institution.toLocaleLowerCase("pt-BR") === tx.dst_institution.toLocaleLowerCase("pt-BR")) === f.same_institution);
+        return (!f.direction || (f.direction === "in" ? tx.dst_account_id === accountId : tx.src_account_id === accountId)) &&
+          matchesAge && matchesConditions && matchesTime && matchesInstitution &&
+          (f.min_amount == null || tx.amount >= f.min_amount) && (f.max_amount == null || tx.amount <= f.max_amount) &&
+          (f.above_amount == null || tx.amount > f.above_amount) && (f.below_amount == null || tx.amount < f.below_amount) &&
+          (f.disputed == null || !!tx.disputed === f.disputed) &&
+          (!f.account || tx.src_account_id === f.account || tx.dst_account_id === f.account) &&
+          (!f.channel || String(tx.channel || "").toLocaleLowerCase("pt-BR") === f.channel.toLocaleLowerCase("pt-BR")) &&
+          (!f.hop || (f.hop === "in" ? tx.hop_level < 0 : f.hop === "hop1" ? tx.hop_level === 1 : tx.hop_level >= 2));
+      };
+      let watsonRecords = allTxs.filter(matchesWatson);
+      if (ledgerWatsonFilter?.sort_by) {
+        const field = ledgerWatsonFilter.sort_by;
+        const sign = ledgerWatsonFilter.sort_order === "asc" ? 1 : -1;
+        watsonRecords.sort((a, b) => sign * (field === "at" ? Date.parse(a.at) - Date.parse(b.at) : a.amount - b.amount));
+      }
+      if (ledgerWatsonFilter?.limit) watsonRecords = watsonRecords.slice(0, ledgerWatsonFilter.limit);
       const filters = [["all", `Todas (${allTxs.length})`], ["in", `Entradas (${allTxs.filter((t) => t.hop_level < 0).length})`], ["hop1", `1º Salto (${allTxs.filter((t) => t.hop_level === 1).length})`], ["hop2", `Cascata 2º+ Salto (${allTxs.filter((t) => t.hop_level >= 2).length})`], ["disputes", `⚑ Relatos MED (${disputes.length})`]];
-      const filterButton = ([key, label]) => `<button type="button" class="fpill ${ledgerFilter === key ? "active" : ""}" data-context-ledger-filter="${key}">${label}</button>`;
+      const filterButton = ([key, label]) => `<button type="button" class="fpill ${ledgerFilter === key ? "active" : ""}" data-context-ledger-filter="${key}" ${key === "watson" && !ledgerWatsonFilter ? "disabled title=\"Envie um pedido ao Watson primeiro\"" : ""}>${label}</button>`;
       const timelineOpen = $("#graph-timeline").classList.contains("is-open");
       const controls = `<div class="context-ledger-toolbar"><div class="filter-pills context-ledger-filters">${filters.map(filterButton).join("")}</div><button type="button" class="btn btn-secondary context-timeline-toggle" id="timeline-toggle" aria-expanded="${timelineOpen}" aria-controls="graph-timeline">${timelineOpen ? "Fechar linha do tempo" : "Ver linha do tempo"}</button></div>`;
-      const records = ledgerFilter === "disputes" ? disputes : allTxs.filter((t) => ledgerFilter === "all" || (ledgerFilter === "in" && t.hop_level < 0) || (ledgerFilter === "hop1" && t.hop_level === 1) || (ledgerFilter === "hop2" && t.hop_level >= 2));
-      const columns = ledgerFilter === "disputes" ? '<th>Transação</th><th>Vítima / Banco Origem</th><th>Conta Recebedora</th><th>Relato da Vítima</th><th>Reação após Pix</th><th class="num">Valor Contestado</th>' : '<th>TX ID</th><th>Horário</th><th>Camada</th><th>Origem</th><th>Destino</th><th>Canal</th><th class="num">Valor</th><th>Situação</th>';
+      const activeFilter = ledgerSubtab === "watson" ? "watson" : ledgerFilter;
+      const records = activeFilter === "disputes" ? disputes : activeFilter === "watson" ? watsonRecords : allTxs.filter((t) => activeFilter === "all" || (activeFilter === "in" && t.hop_level < 0) || (activeFilter === "hop1" && t.hop_level === 1) || (activeFilter === "hop2" && t.hop_level >= 2));
+      const columns = activeFilter === "disputes" ? '<th>Transação</th><th>Vítima / Banco Origem</th><th>Conta Recebedora</th><th>Relato da Vítima</th><th>Reação após Pix</th><th class="num">Valor Contestado</th>' : '<th>TX ID</th><th>Horário</th><th>Camada</th><th>Origem</th><th>Destino</th><th>Canal</th><th class="num">Valor</th><th>Situação</th>';
+      const columnWidths = activeFilter === "disputes" ? [12, 18, 15, 22, 15, 18] : [12, 10, 13, 16, 16, 7, 14, 12];
+      const colgroup = `<colgroup>${columnWidths.map((width) => `<col style="width:${width}%">`).join("")}</colgroup>`;
       const rows = records.map((item) => {
-        if (ledgerFilter === "disputes") return `<tr class="row-disputed ${timelineSelected === item.transaction_id ? "row-highlighted" : ""}" data-context-tx="${esc(item.transaction_id)}"><td class="mono">${esc(item.transaction_id)}</td><td><strong>${esc(item.src_account_id)}</strong> · ${esc(item.src_holder)}<div class="small muted">${esc(item.src_institution)}</div></td><td class="mono">${esc(item.dst_account_id)} ${item.is_direct ? "" : '<span class="mini-tag tag-disp">A Montante</span>'}</td><td>${esc(item.reason)}</td><td class="mono">${item.victim_reaction_minutes == null ? "—" : `+${number(item.victim_reaction_minutes)} min`}</td><td class="num"><strong>${esc(money(item.amount))}</strong></td></tr>`;
+        if (activeFilter === "disputes") return `<tr class="row-disputed ${timelineSelected === item.transaction_id ? "row-highlighted" : ""}" data-context-tx="${esc(item.transaction_id)}"><td class="mono">${esc(item.transaction_id)}</td><td><strong>${esc(item.src_account_id)}</strong> · ${esc(item.src_holder)}<div class="small muted">${esc(item.src_institution)}</div></td><td class="mono">${esc(item.dst_account_id)} ${item.is_direct ? "" : '<span class="mini-tag tag-disp">A Montante</span>'}</td><td>${esc(item.reason)}</td><td class="mono">${item.victim_reaction_minutes == null ? "—" : `+${number(item.victim_reaction_minutes)} min`}</td><td class="num"><strong>${esc(money(item.amount))}</strong></td></tr>`;
         const hopClass = item.hop_level < 0 ? "hop-in" : item.hop_level === 1 ? "hop-out1" : "hop-out2";
         return `<tr class="${item.disputed ? "row-disputed" : ""} ${timelineSelected === item.tx_id ? "row-highlighted" : ""}" data-context-tx="${esc(item.tx_id)}"><td class="mono">${esc(item.tx_id)}</td><td class="mono">${esc(new Date(item.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }))} <span class="muted">(-${number(item.minutes_ago)}m)</span></td><td><span class="hop-badge ${hopClass}">${esc(item.direction_label).replace(/ \(([^)]*Salto[^)]*)\)/, "<br>($1)")}</span></td><td><span class="mono">${esc(item.src_account_id)}</span><div class="small muted">${esc(item.src_institution)} · ${number(item.src_age_days)}d</div></td><td><span class="mono">${esc(item.dst_account_id)}</span><div class="small muted">${esc(item.dst_institution)} · <strong style="color:${item.dst_age_days < 30 ? "var(--red-600)" : "inherit"}">${number(item.dst_age_days)}d</strong></div></td><td class="mono">${esc(item.channel)}</td><td class="num"><strong>${esc(money(item.amount))}</strong></td><td>${item.disputed ? '<span class="mini-tag tag-disp ledger-dispute-badge">⚑ Contestada<br>MED</span>' : '<span class="muted small">Liquidada</span>'}</td></tr>`;
       }).join("");
-      const html = `<div class="ep-box ep-fact"><div class="context-section-content">${controls}${rows ? `<div class="table-scroll context-ledger-table"><table class="forensic-table"><thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="context-note context-section-text">Nenhum registro para o filtro selecionado.</p>`}</div></div>`;
+      const watsonStatus = `${esc(ledgerWatsonStatus)}${ledgerWatsonFilter ? ` · ${watsonRecords.length} resultado(s)` : ""}`;
+      const watsonForm = `<form class="ledger-watson-form" id="ledger-watson-form"><div class="ledger-watson-controls"><span class="ledger-watson-icon" aria-hidden="true">✦</span><input id="ledger-watson-input" name="message" aria-label="Descreva as transações que deseja encontrar" maxlength="1000" required value="${esc(ledgerWatsonMessage)}" placeholder="Descreva o que deseja encontrar" ${ledgerWatsonBusy ? "disabled" : ""}><button type="submit" class="btn btn-primary" ${ledgerWatsonBusy ? "disabled" : ""}>${ledgerWatsonBusy ? `Consultando ${aiLoadingDots}` : "Pergunte ao Watson"}</button></div><p class="ledger-watson-status" role="status">${watsonStatus}</p></form>`;
+      const subtabs = `<div class="decision-subtabs" role="tablist" aria-label="Consulta do livro-razão"><button type="button" role="tab" data-ledger-subtab="transactions" aria-selected="${ledgerSubtab === "transactions"}">Transações</button><button type="button" role="tab" data-ledger-subtab="watson" aria-selected="${ledgerSubtab === "watson"}">Pesquisa com Watson</button></div>`;
+      const emptyMessage = ledgerSubtab === "watson" && !ledgerWatsonFilter ? "Descreva as transações que deseja encontrar." : "Nenhum registro para o filtro selecionado.";
+      const html = `<div class="ep-box ep-fact"><div class="context-section-content">${subtabs}${ledgerSubtab === "watson" ? watsonForm : controls}${rows ? `<div class="table-scroll context-ledger-table"><table class="forensic-table">${colgroup}<thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="context-note context-section-text">${emptyMessage}</p>`}</div></div>`;
 
     container.innerHTML = html;
   }
+  $("#context-body").addEventListener("submit", async (event) => {
+    if (event.target.id !== "ledger-watson-form") return;
+    event.preventDefault();
+    const message = event.target.elements.message.value.trim();
+    const accountId = inspected?.concrete_facts.account.account_id;
+    if (!message || !accountId || ledgerWatsonBusy) return;
+    const request = ++ledgerWatsonRequest;
+    ledgerWatsonMessage = message; ledgerWatsonFilter = null; ledgerWatsonBusy = true; ledgerWatsonStatus = "Watson está interpretando o pedido…";
+    renderLedger();
+    try {
+      const response = await fetch("/api/watson/ledger-filter", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message, account_id: accountId }) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || `Erro ${response.status}`);
+      if (request !== ledgerWatsonRequest) return;
+      ledgerWatsonStatus = data.explanation;
+      if (data.criteria) ledgerWatsonFilter = data.criteria;
+    } catch (error) {
+      if (request !== ledgerWatsonRequest) return;
+      ledgerWatsonStatus = error.message;
+    } finally {
+      if (request === ledgerWatsonRequest) { ledgerWatsonBusy = false; if (contextTab === "razao" && contextMode !== "statement" && inspected) renderLedger(); }
+    }
+  });
   function highlightTransactions(txs, accountId = inspected?.account_id) {
     const ids = new Set(txs.map((t) => t.tx_id));
     const nodes = new Set([accountId]);
@@ -626,17 +872,14 @@
     renderGraph();
   });
   function resizeDecisionNote() {
-    const note = $("#analyst-note-input");
-    if (!note) return;
-    note.style.height = "auto";
-    note.style.height = `${Math.min(232, Math.max(116, note.scrollHeight))}px`;
+    // O campo editável cresce junto com o conteúdo, sem rolagem interna.
   }
   function saveDecisionDraft() {
     if (!inspected) return;
     const name = $("#analyst-name-input");
     const note = $("#analyst-note-input");
     if (name) analystStore.set(name.value);
-    if (note) state.draftNotesByAcc[inspected.account_id] = note.value;
+    if (note) state.draftNotesByAcc[inspected.account_id] = editorToMarkdown(note);
   }
   async function refreshDecisionAccount(id) {
     const [ws, overview] = await Promise.all([api(`/api/accounts/${encodeURIComponent(id)}/workspace`), api("/api/overview")]);
@@ -671,12 +914,12 @@
     if (!inspected) return;
     const id = inspected.account_id;
     const analyst = $("#analyst-name-input")?.value.trim() || "";
-    const note = $("#analyst-note-input")?.value.trim() || "";
+    const note = state.draftNotesByAcc[id] || "";
     const selected = state.selectedActionsByAcc[id] || new Set();
     if (!analyst || (approve && !selected.size)) { decisionMessage("Informe o analista e selecione as ações necessárias.", true); return; }
     button.disabled = true;
     try {
-      await api(`/api/accounts/${encodeURIComponent(id)}/decision`, { method: "POST", body: JSON.stringify({ approved: approve, analyst_name: analyst, selected_action_ids: [...selected], technical_note: note, validated_questions: [] }) });
+      await api(`/api/accounts/${encodeURIComponent(id)}/decision`, { method: "POST", body: JSON.stringify({ approved: approve, analyst_name: analyst, selected_action_ids: [...selected], technical_note: "", generated_report: note, validated_questions: [] }) });
       await refreshDecisionAccount(id);
     } catch (err) { if (inspected?.account_id === id) { decisionMessage(err.message, true); button.disabled = false; } }
   }
@@ -716,9 +959,12 @@
       state.graphFilter = null;
       renderGraph();
     }
+    const shouldFitGraph = contextTab !== b.dataset.contextTab && ["razao", "financeiro", "risco", "med"].includes(b.dataset.contextTab);
     saveDecisionDraft(); contextTab = b.dataset.contextTab; contextMode = null; renderContext();
+    if (shouldFitGraph && inspected) fitGraphNodes();
   }));
   $("#context-body").addEventListener("input", (event) => {
+    if (event.target.id === "ledger-watson-input") ledgerWatsonMessage = event.target.value;
     if (event.target.id === "analyst-note-input") resizeDecisionNote();
     if (event.target.id === "analyst-name-input" || event.target.id === "analyst-note-input") saveDecisionDraft();
   });
@@ -728,6 +974,7 @@
     const selected = state.selectedActionsByAcc[inspected.account_id];
     if (!selected) return;
     if (checkbox.checked) selected.add(checkbox.dataset.toggleAction); else selected.delete(checkbox.dataset.toggleAction);
+    selectionRevisions.set(inspected.account_id, (selectionRevisions.get(inspected.account_id) || 0) + 1);
     if (actionHoverFilter) { state.graphFilter = actionHoverFilter.previous; actionHoverFilter = null; renderGraph(); }
     saveDecisionDraft();
     const scroll = checkbox.closest(".table-scroll");
@@ -738,12 +985,23 @@
     if (next) { next.scrollTop = top; next.scrollLeft = left; }
     $("#context-body").scrollTop = bodyTop;
   });
-  $("#context-body").addEventListener("click", (event) => {
+  $("#context-body").addEventListener("click", async (event) => {
+    const ledgerTab = event.target.closest("[data-ledger-subtab]");
+    if (ledgerTab) { ledgerSubtab = ledgerTab.dataset.ledgerSubtab; renderLedger(); return; }
+    const subtab = event.target.closest("[data-decision-subtab]");
+    if (subtab) {
+      decisionSubtab = subtab.dataset.decisionSubtab;
+      document.querySelectorAll("#decision-section [data-decision-subtab]").forEach((button) => button.setAttribute("aria-selected", String(button.dataset.decisionSubtab === decisionSubtab)));
+      document.querySelectorAll("#decision-section [data-decision-panel]").forEach((panel) => { panel.hidden = panel.dataset.decisionPanel !== decisionSubtab; });
+      if (decisionSubtab === "report") resizeDecisionNote();
+      return;
+    }
     const selectActions = event.target.closest("[data-select-actions]");
     if (selectActions && inspected) {
       saveDecisionDraft();
       const id = inspected.account_id;
       state.selectedActionsByAcc[id] = new Set(selectActions.dataset.selectActions === "all" ? inspected.decision_desk.proposed_actions.map((action) => action.action_id) : []);
+      selectionRevisions.set(id, (selectionRevisions.get(id) || 0) + 1);
       if (selectActions.dataset.selectActions === "none") {
         state.selected = null;
         state.graphFilter = null;
@@ -761,12 +1019,45 @@
     }
     const actionRow = event.target.closest("[data-action-row]");
     if (actionRow && !event.target.closest('input[type="checkbox"]')) { actionRow.querySelector('input[type="checkbox"]')?.click(); return; }
-    const draft = event.target.closest("#btn-autodraft-note");
-    if (draft && inspected) {
-      const questions = inspected.forensic_questions.filter((q) => q.tone === "risk" || q.tone === "safe").slice(0, 4);
-      $("#analyst-note-input").value = questions.map((q) => `${q.id} — ${q.verdict}\n${q.pre_answer}`).join("\n\n");
-      resizeDecisionNote();
-      saveDecisionDraft(); return;
+    const reportButton = event.target.closest("#btn-safeone-report");
+    if (reportButton && inspected) {
+      const accountId = inspected.account_id;
+      if (decisionReportsPending.has(accountId)) return;
+      saveDecisionDraft();
+      const selectedIds = [...(state.selectedActionsByAcc[accountId] || [])].sort();
+      decisionReportsPending.add(accountId);
+      reportButton.disabled = true;
+      reportButton.innerHTML = `✦ Gerando relatório ${aiLoadingDots}`;
+      decisionMessage("Watson está preparando o relatório…");
+      try {
+        const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/decision/report`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ selected_action_ids: selectedIds }) });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `Erro ${response.status}`);
+        if (state.workspaces[accountId]?.decision_desk.decision || JSON.stringify([...(state.selectedActionsByAcc[accountId] || [])].sort()) !== JSON.stringify(selectedIds)) throw new Error("A decisão ou as ações selecionadas mudaram; gere o relatório novamente.");
+        const report = cleanDecisionText(String(data.report).replace(/[█▓▒░▉▊▋▌▍▎▏■□]{2,}/g, ""));
+        const reportElement = document.createElement("div");
+        reportElement.innerHTML = renderReportMarkdown(report);
+        const formattedReport = editorToMarkdown(reportElement);
+        let previous = state.draftNotesByAcc[accountId] || "";
+        const oldReport = decisionGeneratedReports.get(accountId);
+        if (oldReport && previous.endsWith(oldReport)) previous = previous.slice(0, -oldReport.length).trimEnd();
+        state.draftNotesByAcc[accountId] = previous.trim() ? `${previous.trimEnd()}\n\n${formattedReport}` : formattedReport;
+        decisionGeneratedReports.set(accountId, formattedReport);
+        if (inspected?.account_id === accountId && contextTab === "decisao" && $("#analyst-note-input")) {
+          $("#analyst-note-input").innerHTML = renderReportMarkdown(state.draftNotesByAcc[accountId]);
+          resizeDecisionNote();
+          decisionMessage("");
+        }
+      } catch (error) {
+        if (inspected?.account_id === accountId && contextTab === "decisao") decisionMessage(`Não foi possível gerar o relatório: ${error.message}`, true);
+      } finally {
+        decisionReportsPending.delete(accountId);
+        if (inspected?.account_id === accountId && contextTab === "decisao") {
+          const button = $("#btn-safeone-report");
+          if (button) { button.disabled = false; button.textContent = "✦ Gerar relatório com Watson"; }
+        }
+      }
+      return;
     }
     const submit = event.target.closest("[data-submit-decision]");
     if (submit) { prepareDecision(submit.dataset.submitDecision === "approve"); return; }
@@ -783,8 +1074,16 @@
       navigator.clipboard.writeText(content).then(() => decisionMessage("Avisos copiados.")).catch(() => decisionMessage("Não foi possível copiar os avisos.", true));
       return;
     }
+    if (event.target.closest("[data-decision-ai]") && inspected) {
+      void generateDecisionSuggestion(inspected.account_id);
+      return;
+    }
     const filter = event.target.closest("[data-context-ledger-filter]");
     if (filter) { ledgerFilter = filter.dataset.contextLedgerFilter; renderLedger(); return; }
+    if (event.target.closest("[data-generate-hypothesis]") && inspected) {
+      void generateRiskHypothesis(inspected.concrete_facts.account.account_id);
+      return;
+    }
     const signal = event.target.closest("[data-context-signal]");
     if (signal && inspected) {
       const id = signal.dataset.contextSignal;
@@ -826,7 +1125,6 @@
   $("#context-close").addEventListener("click", (event) => {
     const closed = $(".graph-layout").classList.toggle("context-rail-closed");
     if (closed) {
-      clearTimeout(focusTimer);
       if ($("#graph-timeline").classList.contains("is-open")) $("#timeline-toggle")?.click();
       saveDecisionDraft();
       ++inspectRequest;
@@ -894,7 +1192,6 @@
   const canvas = $("#graph-canvas");
   let drag = null;
   canvas.addEventListener("wheel", (event) => {
-    clearTimeout(focusTimer);
     const svg = canvas.querySelector(".viz-svg");
     if (!svg || !state.view) return;
     const matrix = svg.getScreenCTM();
@@ -909,7 +1206,6 @@
   }, { passive: false });
   canvas.addEventListener("pointerdown", (event) => {
     if (event.button !== 1 || !state.view || !canvas.querySelector(".viz-svg")) return;
-    clearTimeout(focusTimer);
     event.preventDefault();
     drag = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
     canvas.setPointerCapture(event.pointerId);

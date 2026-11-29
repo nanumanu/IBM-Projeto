@@ -10,6 +10,7 @@
   "use strict";
 
   const $ = (s) => document.querySelector(s);
+  const aiLoadingDots = '<span class="ai-loading-dots" aria-hidden="true"><span></span><span></span><span></span></span>';
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const NUM = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
   const ACC_RE = /\bACC-\d{3,6}\b/g;
@@ -79,6 +80,7 @@
   function setBusy(on) {
     chat.busy = on;
     $("#watson-send").disabled = on;
+    $("#watson-send").innerHTML = on ? `Enviando ${aiLoadingDots}` : "Enviar";
     panel.classList.toggle("is-busy", on);
   }
 
@@ -87,7 +89,7 @@
     const message = text.trim();
     if (!message || chat.busy) return null;
     addMessage("user", esc(message));
-    const pending = addMessage("agent", `<span class="watson-typing">Watson está analisando…</span>`);
+    const pending = addMessage("agent", `<span class="watson-typing">Watson está analisando ${aiLoadingDots}</span>`);
     setBusy(true);
 
     // Se a pergunta cita uma conta que não está no grafo, abre essa conta primeiro
