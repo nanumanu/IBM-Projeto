@@ -338,6 +338,7 @@ code {
   min-height: 0;
   display: grid;
   grid-template-columns: 282px minmax(0, 1fr) 304px;
+  transition: grid-template-columns 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .zone-label-bar {
@@ -374,11 +375,64 @@ code {
    ZONA 01: FILA PRIORIZADA E CONSULTA LIVRE
    ========================================================================== */
 .zone-query {
+  position: relative;
   background: var(--bg-rail);
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+.query-toggle {
+  position: absolute;
+  z-index: 5;
+  right: -13px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 20px;
+  line-height: 1;
+  padding: 2px 7px;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+.query-toggle:hover { background: var(--bg-subtle); color: var(--text-primary); }
+.workbench.query-collapsed { grid-template-columns: 42px minmax(0, 1fr) 304px; }
+.workbench.inspector-collapsed { grid-template-columns: 282px minmax(0, 1fr) 42px; transition-delay: 0.15s; }
+.workbench.query-collapsed.inspector-collapsed { grid-template-columns: 42px minmax(0, 1fr) 42px; }
+.zone-inspector { position: relative; min-width: 0; }
+.inspector-toggle { right: auto; left: -13px; }
+.zone-inspector > :not(.zone-label-bar), .zone-inspector .zone-title {
+  transition: opacity 0.2s ease 0.45s, visibility 0s linear 0.45s;
+}
+.inspector-collapsed .zone-inspector > :not(.zone-label-bar),
+.inspector-collapsed .zone-inspector .zone-title {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.15s ease, visibility 0s linear 0.15s;
+}
+.inspector-collapsed .zone-inspector .zone-label-bar { padding: 8px 5px; }
+.zone-query > :not(.zone-label-bar), .zone-query .zone-title {
+  transition: opacity 0.2s ease 0.45s, visibility 0s linear 0.45s;
+}
+.query-collapsed .zone-query > :not(.zone-label-bar),
+.query-collapsed .zone-query .zone-title {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.15s ease, visibility 0s linear 0.15s;
+}
+.workbench.query-collapsed { transition-delay: 0.15s; }
+.zone-query { min-width: 0; }
+.query-collapsed .zone-query .zone-label-bar { padding: 8px 5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .workbench, .query-toggle, .zone-query > :not(.zone-label-bar), .zone-query .zone-title,
+  .zone-inspector > :not(.zone-label-bar), .zone-inspector .zone-title { transition: none; }
 }
 
 .query-tabs {
@@ -1050,6 +1104,8 @@ code {
   gap: 12px;
 }
 
+.decision-action-row { cursor: pointer; }
+
 .ep-box {
   border-radius: 8px;
   overflow: hidden;
@@ -1245,6 +1301,7 @@ code {
   position: relative;
 }
 
+
 .viz-svg {
   display: block;
   width: 100%;
@@ -1321,6 +1378,13 @@ code {
 .section-sub {
   font-size: 12px;
   color: var(--text-muted);
+}
+
+.ledger-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
 }
 
 .quesitos-grid {
@@ -2038,6 +2102,9 @@ table.forensic-table {
   .workbench {
     grid-template-columns: 256px minmax(0, 1fr) 270px;
   }
+  .workbench.query-collapsed { grid-template-columns: 42px minmax(0, 1fr) 270px; }
+  .workbench.inspector-collapsed { grid-template-columns: 256px minmax(0, 1fr) 42px; }
+  .workbench.query-collapsed.inspector-collapsed { grid-template-columns: 42px minmax(0, 1fr) 42px; }
   .epistemic-split,
   .quesitos-grid {
     grid-template-columns: 1fr;
@@ -2054,6 +2121,8 @@ table.forensic-table {
   .workbench {
     grid-template-columns: 1fr;
   }
+  .workbench.query-collapsed { grid-template-columns: 1fr; }
+  .workbench.inspector-collapsed, .workbench.query-collapsed.inspector-collapsed { grid-template-columns: 1fr; }
   .zone-query,
   .zone-inspector {
     border: none;
