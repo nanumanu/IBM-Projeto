@@ -848,7 +848,7 @@
                         ? `Preserva ~${BRL.format(a.estimated_preserved || 0)}`
                         : `Devolução ${BRL.format(a.amount || 0)}`;
                     return `
-                    <tr data-node-select="${esc(a.type === "bloquear_conta" ? a.target : "")}">
+                    <tr class="decision-action-row" data-action-row>
                       <td><input type="checkbox" data-toggle-action="${esc(a.action_id)}" ${checked ? "checked" : ""} aria-label="Selecionar ${esc(a.action_id)}"></td>
                       <td class="mono"><strong>${esc(a.action_id)}</strong></td>
                       <td><strong>${esc(a.label)}</strong></td>
@@ -865,7 +865,6 @@
           <div class="decision-sim-strip">
             <div>
               <strong>Simulador de Execução Selecionada (${selSet.size} de ${desk.proposed_actions.length} ações):</strong>
-              <span class="small" style="margin-left:6px">Nenhuma conta é bloqueada sem sua assinatura humana.</span>
             </div>
             <div class="mono" style="font-size:12.5px">
               Saldo Bloqueado: <strong style="color:var(--green-600)">${BRL.format(selectedPreserved)}</strong> ·
@@ -1360,7 +1359,14 @@
       return;
     }
 
-    // Selecionar nó (Grafo / Sankey / Ação)
+    // Alternar ação ao clicar em qualquer parte da linha
+    const actionRow = t.closest("[data-action-row]");
+    if (actionRow && !t.closest('input[type="checkbox"]')) {
+      actionRow.querySelector('input[type="checkbox"]').click();
+      return;
+    }
+
+    // Selecionar nó (Grafo / Sankey)
     const nodeSel = t.closest("[data-node-select]");
     if (nodeSel && nodeSel.dataset.nodeSelect && !t.matches('input[type="checkbox"]')) {
       state.selectedNodeId = nodeSel.dataset.nodeSelect;
@@ -1493,7 +1499,15 @@
       else set.delete(t.dataset.toggleAction);
       const noteEl = $("#analyst-note-input");
       if (noteEl) state.draftNotesByAcc[state.currentAccount] = noteEl.value;
+      const actionScroll = t.closest(".table-scroll");
+      const scrollTop = actionScroll?.scrollTop || 0;
+      const scrollLeft = actionScroll?.scrollLeft || 0;
       renderDecisionSection();
+      const newActionScroll = $("[data-action-row]")?.closest(".table-scroll");
+      if (newActionScroll) {
+        newActionScroll.scrollTop = scrollTop;
+        newActionScroll.scrollLeft = scrollLeft;
+      }
     }
   });
 
