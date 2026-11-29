@@ -148,6 +148,21 @@ class DecisionSuggestionTest(unittest.TestCase):
                 generate_decision_report("ACC-900001", DecisionReportRequest(selected_action_ids=["A9"]))
         chat.assert_not_called()
 
+    def test_relatorio_tenta_novamente_se_conclusao_menciona_acao_nao_selecionada(self):
+        responses = [{"text": "## 6. Conclusão\nExecutar A1."}, {"text": "## 6. Conclusão\nA seleção está fundamentada."}]
+        with mock.patch("console.server._world", return_value={}), mock.patch("console.server.fx.build_workspace", return_value=self.workspace), mock.patch.object(watson, "chat", side_effect=responses) as chat:
+            result = generate_decision_report("ACC-900001", DecisionReportRequest(selected_action_ids=["A2"]))
+        self.assertEqual(chat.call_count, 2)
+        self.assertNotIn("A1", result["report"])
+        self.assertIn("**A2**", result["report"])
+
+    def test_relatorio_sem_acoes_remove_acoes_incluidas_pelo_modelo(self):
+        response = {"text": "## 5. Ações\n- A1 — Bloquear conta\n\n## 6. Conclusão\nMinuta para revisão."}
+        with mock.patch("console.server._world", return_value={}), mock.patch("console.server.fx.build_workspace", return_value=self.workspace), mock.patch.object(watson, "chat", return_value=response):
+            result = generate_decision_report("ACC-900001", DecisionReportRequest())
+        self.assertIn("Nenhuma ação selecionada.", result["report"])
+        self.assertNotIn("A1", result["report"])
+
     def test_relatorio_sem_acoes_solicita_minuta_de_rejeicao(self):
         with mock.patch("console.server._world", return_value={}), mock.patch("console.server.fx.build_workspace", return_value=self.workspace), mock.patch.object(watson, "chat", return_value={"text": "Minuta para revisão."}) as chat:
             generate_decision_report("ACC-900001", DecisionReportRequest())

@@ -209,7 +209,8 @@
   overflow: hidden;
 }
 .watson-panel[hidden] { display: none; }
-.watson-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); }
+.watson-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); cursor: grab; touch-action: none; user-select: none; }
+.watson-head.dragging { cursor: grabbing; }
 .watson-head strong { display: block; font-size: 13px; }
 .watson-sub { display: block; font-size: 11px; color: var(--text-muted); }
 .watson-close { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 13px; padding: 2px 4px; border-radius: 4px; }

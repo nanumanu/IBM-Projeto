@@ -27,6 +27,42 @@
   const panel = $("#watson-panel");
   const list = $("#watson-messages");
   const input = $("#watson-input");
+  const header = panel.querySelector(".watson-head");
+  let drag = null;
+
+  function movePanel(left, top) {
+    const bounds = panel.getBoundingClientRect();
+    panel.style.left = `${Math.max(0, Math.min(left, window.innerWidth - bounds.width))}px`;
+    panel.style.top = `${Math.max(0, Math.min(top, window.innerHeight - bounds.height))}px`;
+    panel.style.right = "auto";
+    panel.style.bottom = "auto";
+  }
+
+  header.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !event.isPrimary || event.target.closest("button, a, input, textarea")) return;
+    const bounds = panel.getBoundingClientRect();
+    drag = { pointerId: event.pointerId, x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+    header.setPointerCapture(event.pointerId);
+    header.classList.add("dragging");
+    event.preventDefault();
+  });
+  header.addEventListener("pointermove", (event) => {
+    if (drag?.pointerId === event.pointerId) movePanel(event.clientX - drag.x, event.clientY - drag.y);
+  });
+  function endDrag(event) {
+    if (drag?.pointerId !== event.pointerId) return;
+    drag = null;
+    header.classList.remove("dragging");
+  }
+  header.addEventListener("pointerup", endDrag);
+  header.addEventListener("pointercancel", endDrag);
+  header.addEventListener("lostpointercapture", endDrag);
+  window.addEventListener("resize", () => {
+    if (!panel.hidden && panel.style.left) {
+      const bounds = panel.getBoundingClientRect();
+      movePanel(bounds.left, bounds.top);
+    }
+  });
 
   // ------------------------------------------------------------------ Mensagens
   // Markdown simples da resposta do agente: negrito, código, listas e tabelas.
@@ -177,6 +213,10 @@
   // ------------------------------------------------------------------ Painel
   async function openPanel() {
     panel.hidden = false;
+    if (panel.style.left) {
+      const bounds = panel.getBoundingClientRect();
+      movePanel(bounds.left, bounds.top);
+    }
     $("#btn-watson").setAttribute("aria-expanded", "true");
     if (chat.configured === null) {
       try {

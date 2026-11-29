@@ -1038,10 +1038,7 @@
         const reportElement = document.createElement("div");
         reportElement.innerHTML = renderReportMarkdown(report);
         const formattedReport = editorToMarkdown(reportElement);
-        let previous = state.draftNotesByAcc[accountId] || "";
-        const oldReport = decisionGeneratedReports.get(accountId);
-        if (oldReport && previous.endsWith(oldReport)) previous = previous.slice(0, -oldReport.length).trimEnd();
-        state.draftNotesByAcc[accountId] = previous.trim() ? `${previous.trimEnd()}\n\n${formattedReport}` : formattedReport;
+        state.draftNotesByAcc[accountId] = formattedReport;
         decisionGeneratedReports.set(accountId, formattedReport);
         if (inspected?.account_id === accountId && contextTab === "decisao" && $("#analyst-note-input")) {
           $("#analyst-note-input").innerHTML = renderReportMarkdown(state.draftNotesByAcc[accountId]);
@@ -1275,7 +1272,18 @@
     },
   };
 
-  try { if (localStorage.getItem("safeone.theme") === "dark") document.documentElement.setAttribute("data-theme", "dark"); } catch (_) {}
+  function applyTheme(theme) {
+    const dark = theme === "dark";
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    $("#theme-icon").textContent = dark ? "☀" : "☾";
+    $("#theme-label").textContent = dark ? "Claro Pericial" : "Escuro SOC";
+    try { localStorage.setItem("safeone.theme", dark ? "dark" : "light"); } catch (_) {}
+    if (state.ws) { renderGraph(); renderTimeline(); }
+  }
+  $("#btn-theme").addEventListener("click", () => applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark"));
+  let savedTheme = "light";
+  try { savedTheme = localStorage.getItem("safeone.theme") || "light"; } catch (_) {}
+  applyTheme(savedTheme);
   api("/api/overview").then((data) => {
     state.overview = data;
     $("#queue-badge").textContent = data.kpis.suspicious_cases_count;

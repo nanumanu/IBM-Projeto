@@ -313,11 +313,11 @@ class DecisionReportRequest(BaseModel):
 
 def _report_actions_section(report: str, actions: list[dict[str, Any]]) -> str:
     """Insere as ações selecionadas com os dados do caso, preservando as outras seções."""
-    if not actions:
-        return report
     def plain(value: Any) -> str:
         return re.sub(r"[\r\n]+", " ", str(value or "")).replace("**", "").strip()
     lines = ["## 5. Ações", ""]
+    if not actions:
+        lines.append("Nenhuma ação selecionada.")
     for action in actions:
         amount = action.get("amount") if action.get("type") != "bloquear_conta" else action.get("estimated_preserved")
         suffix = f" · {'Valor contestado' if action.get('type') != 'bloquear_conta' else 'Retenção estimada'}: **{fx.brl(amount)}**" if isinstance(amount, (int, float)) else ""
@@ -362,7 +362,9 @@ def generate_decision_report(account_id: str, body: DecisionReportRequest) -> di
         "Ações, sem subtítulos; inclua todas as ações selecionadas, inclusive "
         "solicitações de devolução MED, preservando cada ID e transação. Para cada uma informe "
         "ID, alvo, valor quando disponível, justificativa e resultado esperado. "
-        "Não inclua ações que não estejam em selected_actions. Não afirme que a IA selecionou as ações: "
+        "Em todo o relatório, mencione decisões e medidas somente quando estiverem em selected_actions; "
+        "não recomende nem inclua identificadores de ações não selecionadas, inclusive no resumo e na conclusão. "
+        "Não afirme que a IA selecionou as ações: "
         "a seleção pode ter sido feita ou alterada pelo analista. "
         if selected else
         "Nenhuma ação foi selecionada. Produza uma minuta de justificativa para rejeição do caso, "
@@ -400,16 +402,21 @@ def generate_decision_report(account_id: str, body: DecisionReportRequest) -> di
         "apresente a minuta de rejeição para revisão. "
         "Dados do caso: " + json.dumps(facts, ensure_ascii=False, default=str)
     )
-    try:
-        result = watson.chat(prompt, context={"selected_account": aid})
-    except watson.WatsonError as exc:
-        raise HTTPException(503, str(exc)) from None
-    report = result.get("text", "").strip()
-    if not report:
-        raise HTTPException(502, "O Watson não retornou um relatório.")
-    report = re.sub(r"^```(?:markdown|md)?\s*\n|\n```\s*$", "", report, flags=re.IGNORECASE).strip()
-    report = _report_actions_section(report, facts["selected_actions"])
-    return {"report": report}
+    unselected_ids = [str(action["action_id"]) for action in actions if action["action_id"] not in selected]
+    for attempt in range(2):
+        request = prompt if attempt == 0 else prompt + "\nA resposta anterior mencionou ações não selecionadas. Refaça o relatório sem mencioná-las em nenhuma seção."
+        try:
+            result = watson.chat(request, context={"selected_account": aid})
+        except watson.WatsonError as exc:
+            raise HTTPException(503, str(exc)) from None
+        report = result.get("text", "").strip()
+        if not report:
+            raise HTTPException(502, "O Watson não retornou um relatório.")
+        report = re.sub(r"^```(?:markdown|md)?\s*\n|\n```\s*$", "", report, flags=re.IGNORECASE).strip()
+        report = _report_actions_section(report, facts["selected_actions"])
+        if not any(re.search(rf"(?<![\w-]){re.escape(action_id)}(?![\w-])", report, re.IGNORECASE) for action_id in unselected_ids):
+            return {"report": report}
+    raise HTTPException(502, "O Watson incluiu ações não selecionadas no relatório. Tente gerar novamente.")
 
 
 class DecisionSuggestionRequest(BaseModel):
