@@ -26,17 +26,8 @@
       </div>
     </div>
 
-    <div class="global-kpis" id="global-kpis" aria-label="Indicadores globais da varredura">
-      <div class="gkpi skeleton-pill"></div>
-      <div class="gkpi skeleton-pill"></div>
-      <div class="gkpi skeleton-pill"></div>
-      <div class="gkpi skeleton-pill"></div>
-    </div>
-
     <div class="topbar-actions">
-      <button type="button" class="btn-top" id="btn-legend-epistemic" title="Entenda a separação visual entre Fatos Brutos e Cálculos Periciais">
-        <span class="dot-fact"></span>Fato <span class="sep-slash">vs</span> <span class="dot-calc"></span>Cálculo
-      </button>
+      <a class="btn-top" id="link-full-graph" href="/static/grafo.html">⬡ Grafo em tela cheia</a>
       <button type="button" class="btn-top" id="btn-theme" title="Alternar entre modo Claro Pericial e modo Escuro SOC">
         <span id="theme-icon">☾</span> <span id="theme-label">Escuro SOC</span>
       </button>
@@ -52,10 +43,10 @@
   <!-- BANCADA EM 3 ZONAS FUNCIONAIS -->
   <div class="workbench">
     <!-- ZONA 01: TRIAGEM E CONSULTA LIVRE -->
-    <aside class="zone-query" aria-label="Zona de Triagem e Consulta">
+    <aside class="zone-query" id="zone-query" aria-label="Zona de Triagem e Consulta">
       <div class="zone-label-bar">
-        <span class="zone-code">ZONA 01</span>
-        <span class="zone-title">Triagem &amp; Consulta de Contas</span>
+        <span class="zone-title">Consulta de Contas</span>
+        <button type="button" class="query-toggle" id="btn-toggle-query" aria-expanded="true" aria-controls="zone-query" aria-label="Fechar triagem" title="Fechar triagem">‹</button>
       </div>
 
       <div class="query-tabs" role="tablist">
@@ -131,7 +122,6 @@
     <main class="zone-analysis" id="zone-analysis" aria-live="polite">
       <div class="zone-sticky-bar">
         <div class="zone-sticky-left">
-          <span class="zone-code">ZONA 02</span>
           <nav class="breadcrumbs" id="pivot-breadcrumbs" aria-label="Trilha de investigação">
             <span class="muted">Selecione uma conta…</span>
           </nav>
@@ -154,8 +144,8 @@
     <!-- ZONA 03: INSPETOR CONTEXTUAL DE ENTIDADE E DECOMPOSIÇÃO DE SINAIS -->
     <aside class="zone-inspector" id="zone-inspector" aria-label="Inspetor de Entidade e Sinais">
       <div class="zone-label-bar">
-        <span class="zone-code">ZONA 03</span>
-        <span class="zone-title">Inspetor de Nó &amp; Sinais</span>
+        <span class="zone-title">Inspetor</span>
+        <button type="button" class="query-toggle inspector-toggle" id="btn-toggle-inspector" aria-expanded="true" aria-controls="zone-inspector" aria-label="Fechar inspetor" title="Fechar inspetor">›</button>
       </div>
       <div class="inspector-scroll" id="inspector-content">
         <div class="inspector-empty">Clique em qualquer conta no grafo, Sankey, linha do tempo ou tabela para inspecionar vínculos e pivotar.</div>
