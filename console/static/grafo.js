@@ -119,17 +119,30 @@
       svg.setAttribute("viewBox", state.view.box.join(" "));
     }
   }
-  function focusGraphNode(id) {
+  let focusTimer = null;
+  function focusGraphNode(id, { zoom = false } = {}) {
     const svg = $("#graph-canvas .viz-svg");
     const node = [...document.querySelectorAll("#graph-canvas .g-node[data-node-select]")].find((element) => element.dataset.nodeSelect === id);
     if (!svg || !node || !state.view) return;
+    const box = state.view.box;
+    if (zoom) {
+      const targetWidth = Math.min(box[2], state.view.initial[2] * 0.9);
+      const factor = targetWidth / box[2];
+      box[2] *= factor;
+      box[3] *= factor;
+      svg.setAttribute("viewBox", box.join(" "));
+    }
     const svgMatrix = svg.getScreenCTM(), nodeMatrix = node.getScreenCTM();
     if (!svgMatrix || !nodeMatrix) return;
     const bounds = node.getBBox();
-    const center = new DOMPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2).matrixTransform(svgMatrix.inverse().multiply(nodeMatrix));
-    const box = state.view.box;
-    box[0] = center.x - box[2] / 2;
-    box[1] = center.y - box[3] / 2;
+    const inverse = svgMatrix.inverse();
+    const center = new DOMPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2).matrixTransform(inverse.multiply(nodeMatrix));
+    const canvasBounds = svg.getBoundingClientRect();
+    const inspectorBounds = $("#context-inspector").getBoundingClientRect();
+    const visibleRight = inspectorBounds.left > canvasBounds.left && inspectorBounds.left < canvasBounds.right ? inspectorBounds.left : canvasBounds.right;
+    const visibleCenter = new DOMPoint((canvasBounds.left + visibleRight) / 2, (canvasBounds.top + canvasBounds.bottom) / 2).matrixTransform(inverse);
+    box[0] += center.x - visibleCenter.x;
+    box[1] += center.y - visibleCenter.y;
     svg.setAttribute("viewBox", box.join(" "));
   }
   async function openAccount(id, { fitGraph = false } = {}) {
@@ -195,7 +208,12 @@
     $("#context-identity").textContent = `Carregando ${id}…`;
     $("#context-body").textContent = "Carregando dados da conta…";
     renderGraph();
-    focusGraphNode(id);
+    focusGraphNode(id, { zoom: true });
+    clearTimeout(focusTimer);
+    focusTimer = setTimeout(() => {
+      if (state.selected === id && !layout.classList.contains("context-rail-closed")) focusGraphNode(id);
+      focusTimer = null;
+    }, 650);
     try {
       const ws = await api(`/api/accounts/${encodeURIComponent(id)}/workspace`);
       if (request !== inspectRequest) return;
@@ -808,6 +826,7 @@
   $("#context-close").addEventListener("click", (event) => {
     const closed = $(".graph-layout").classList.toggle("context-rail-closed");
     if (closed) {
+      clearTimeout(focusTimer);
       if ($("#graph-timeline").classList.contains("is-open")) $("#timeline-toggle")?.click();
       saveDecisionDraft();
       ++inspectRequest;
@@ -875,6 +894,7 @@
   const canvas = $("#graph-canvas");
   let drag = null;
   canvas.addEventListener("wheel", (event) => {
+    clearTimeout(focusTimer);
     const svg = canvas.querySelector(".viz-svg");
     if (!svg || !state.view) return;
     const matrix = svg.getScreenCTM();
@@ -889,6 +909,7 @@
   }, { passive: false });
   canvas.addEventListener("pointerdown", (event) => {
     if (event.button !== 1 || !state.view || !canvas.querySelector(".viz-svg")) return;
+    clearTimeout(focusTimer);
     event.preventDefault();
     drag = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
     canvas.setPointerCapture(event.pointerId);
