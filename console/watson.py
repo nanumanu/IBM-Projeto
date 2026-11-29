@@ -108,7 +108,7 @@ def chat(message: str, thread_id: str | None = None, context: dict[str, Any] | N
     """Envia uma mensagem ao agente SafeOne e devolve texto, thread e contas citadas."""
     cfg = _cfg()
     if not cfg["api_key"]:
-        raise WatsonError("Watson não configurado: defina WXO_API_KEY em console/.env.")
+        raise WatsonError("SafeOne AI não configurado: defina WXO_API_KEY em console/.env.")
 
     payload: dict[str, Any] = {"messages": [{"role": "user", "content": message}], "stream": False}
     if context:
@@ -122,9 +122,9 @@ def chat(message: str, thread_id: str | None = None, context: dict[str, Any] | N
                 headers["X-IBM-THREAD-ID"] = thread_id
             res = client.post(url, json=payload, headers=headers)
         except httpx.TimeoutException:
-            raise WatsonError("A conexão com o Watson demorou demais. Tente novamente.") from None
+            raise WatsonError("A conexão com o SafeOne AI demorou demais. Tente novamente.") from None
         except httpx.RequestError:
-            raise WatsonError("Não foi possível conectar ao Watson. Verifique a conexão e tente novamente.") from None
+            raise WatsonError("Não foi possível conectar ao SafeOne AI. Verifique a conexão e tente novamente.") from None
         if res.status_code == 401:
             _token["value"] = None
             raise WatsonError("Token do Orchestrate expirado ou inválido. Tente de novo.")
@@ -133,7 +133,7 @@ def chat(message: str, thread_id: str | None = None, context: dict[str, Any] | N
         try:
             body = res.json()
         except ValueError:
-            raise WatsonError("O Watson retornou uma resposta inválida. Tente novamente.") from None
+            raise WatsonError("O SafeOne AI retornou uma resposta inválida. Tente novamente.") from None
 
     # O modelo às vezes escreve "ACC‑900001" com hífen não separável; normaliza para o grafo achar a conta
     text = (extract_text(body) or "O agente não devolveu texto.").replace("‑", "-").replace("‐", "-")

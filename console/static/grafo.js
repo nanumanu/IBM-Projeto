@@ -223,6 +223,7 @@
   }
   async function openAccount(id, { fitGraph = false } = {}) {
     if (!/^ACC-\d{3,6}$/.test(id)) return;
+    if (id !== state.current) contextTab = "financeiro";
     const request = ++state.request;
     ++inspectRequest;
     inspected = null;
@@ -235,7 +236,6 @@
       if (fitGraph) state.view = null;
       state.workspaces[id] = ws; state.recentVisited = [id, ...state.recentVisited.filter((x) => x !== id)];
       history.replaceState(null, "", `#${encodeURIComponent(id)}`);
-      $("#back-to-workbench").href = `/#${encodeURIComponent(id)}`;
       const account = ws.concrete_facts.account;
       const metrics = ws.calculated_metrics;
       const caseInfo = state.overview?.cases.find((item) => item.account_id === id);
@@ -303,10 +303,10 @@
           .replace(/\btransactions_in_trace\b/gi, "o rastro das transações")
           .replace(/\bdisputes_in_trace\b/gi, "as contestações identificadas")
           .replace(/\bcascade_layers\b/gi, "o caminho dos recursos");
-        decisionAnalyses.set(accountId, { text: cleanDecisionText(explanation) || (data.selected_action_ids.length ? "" : "Nenhuma ação selecionada pelo Watson.") });
+        decisionAnalyses.set(accountId, { text: cleanDecisionText(explanation) || (data.selected_action_ids.length ? "" : "Nenhuma ação selecionada pelo SafeOne AI.") });
       }
     } catch (error) {
-      decisionAnalyses.set(accountId, { text: `Não foi possível consultar o Watson: ${error.message}` });
+      decisionAnalyses.set(accountId, { text: `Não foi possível consultar o SafeOne AI: ${error.message}` });
     }
     if (contextTab === "decisao" && contextMode !== "statement" && inspected?.account_id === accountId) { saveDecisionDraft(); renderDecisionSection(); }
   }
@@ -319,7 +319,7 @@
       const response = await fetch("/api/watson/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message, selected_account: accountId }) });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.detail || `Erro ${response.status}`);
-      const text = String(data.text || "O Watson não devolveu uma hipótese.")
+      const text = String(data.text || "O SafeOne AI não devolveu uma hipótese.")
         .replace(/<[^>]*>/g, " ")
         .replace(/\*\*|__|`|^\s*#{1,6}\s*/gm, "")
         .replace(/[^\S\r\n]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
@@ -391,7 +391,7 @@
       const alternatives = inspected.forensic_questions.filter((q) => q.tone === "safe" && q.pre_answer);
       const hypothesis = riskHypotheses.get(a.account_id);
       const hypothesisText = hypothesis?.text ? esc(hypothesis.text).replace(/(Hipótese Alternativa:|Coisas que enfraquecem a hipótese:|Outros Fatores de Risco:)/gi, "<strong>$1</strong>") : "";
-      const hypothesisControls = `<div class="risk-ai-controls"><span class="ledger-watson-icon" aria-hidden="true">✦</span><span>Explore outra explicação para os sinais da conta.</span><button type="button" class="btn btn-primary" data-generate-hypothesis ${hypothesis?.busy ? "disabled" : ""}>${hypothesis?.busy ? `Gerando ${aiLoadingDots}` : "Gerar hipótese com Watson"}</button></div><div class="risk-ai-result" role="status" aria-live="polite">${hypothesis?.busy ? `Watson está analisando a conta ${aiLoadingDots}` : hypothesisText}</div>`;
+      const hypothesisControls = `<div class="risk-ai-controls"><span class="ledger-watson-icon" aria-hidden="true">✦</span><span>Explore outra explicação para os sinais da conta.</span><button type="button" class="btn btn-primary" data-generate-hypothesis ${hypothesis?.busy ? "disabled" : ""}>${hypothesis?.busy ? `Gerando ${aiLoadingDots}` : "Gerar hipótese com SafeOne AI"}</button></div><div class="risk-ai-result" role="status" aria-live="polite">${hypothesis?.busy ? `SafeOne AI está analisando a conta ${aiLoadingDots}` : hypothesisText}</div>`;
       const signalRows = c.signals.map((sig) => `<tr class="context-risk-row ${activeSignal === sig.name ? "active" : ""}" data-context-signal="${esc(sig.name)}"><th scope="row"><button type="button" class="context-signal-link">${esc(sig.label)}</button><div class="context-note">${esc(sig.evidence)}</div></th><td>${number(sig.points_contribution)} / ${number(sig.max_points)} pts</td></tr>`).join("");
       html = section(`Decomposição do score · ${number(c.score)}/100`, `<p class="context-note context-section-text">Selecione um sinal para destacar as evidências disponíveis no grafo.</p><table class="context-table"><tbody>${signalRows}</tbody></table>`) + section("Hipóteses alternativas legítimas", (alternatives.length ? alternatives.map((q) => `<p class="context-section-text">${esc(q.pre_answer)}</p>`).join("") : '<p class="context-note context-section-text">Nenhuma hipótese alternativa identificada nos dados disponíveis. Requer análise.</p>') + hypothesisControls);
     } else {
@@ -535,7 +535,7 @@
             <div class="field-group">
               <div class="decision-report-label">
                 <span>Relatório da decisão</span>
-                <button type="button" class="btn-link-corr" id="btn-safeone-report" ${decisionReportsPending.has(ws.account_id) ? "disabled" : ""}>✦ ${decisionReportsPending.has(ws.account_id) ? `Gerando relatório ${aiLoadingDots}` : "Gerar relatório com Watson"}</button>
+                <button type="button" class="btn-link-corr" id="btn-safeone-report" ${decisionReportsPending.has(ws.account_id) ? "disabled" : ""}>✦ ${decisionReportsPending.has(ws.account_id) ? `Gerando relatório ${aiLoadingDots}` : "Gerar relatório com SafeOne AI"}</button>
               </div>
               <div id="analyst-note-input" class="decision-report-preview decision-report-input" contenteditable="true" role="textbox" aria-label="Relatório da decisão" aria-multiline="true" data-placeholder="Digite o texto da decisão…">${renderReportMarkdown(savedDraft)}</div>
             </div>
@@ -612,7 +612,7 @@
     }
 
     const analysis = decisionAnalyses.get(ws.account_id);
-    const analysisHtml = !savedDecision && desk.proposed_actions.length ? `<div class="decision-ai" data-decision-panel="actions" ${decisionSubtab !== "actions" ? "hidden" : ""}><div class="risk-ai-controls"><span class="ledger-watson-icon" aria-hidden="true">✦</span><span>Selecione as ações para o caso.</span><button type="button" class="btn btn-primary" data-decision-ai ${analysis?.busy ? "disabled" : ""}>${analysis?.busy ? `Analisando ${aiLoadingDots}` : "Sugerir ações com Watson"}</button></div><div class="risk-ai-result" role="status" aria-live="polite">${analysis?.busy ? `Watson está analisando o caso ${aiLoadingDots}` : esc(analysis?.text || "")}</div></div>` : "";
+    const analysisHtml = !savedDecision && desk.proposed_actions.length ? `<div class="decision-ai" data-decision-panel="actions" ${decisionSubtab !== "actions" ? "hidden" : ""}><div class="risk-ai-controls"><span class="ledger-watson-icon" aria-hidden="true">✦</span><span>Selecione as ações para o caso.</span><button type="button" class="btn btn-primary" data-decision-ai ${analysis?.busy ? "disabled" : ""}>${analysis?.busy ? `Analisando ${aiLoadingDots}` : "Sugerir ações com SafeOne AI"}</button></div><div class="risk-ai-result" role="status" aria-live="polite">${analysis?.busy ? `SafeOne AI está analisando o caso ${aiLoadingDots}` : esc(analysis?.text || "")}</div></div>` : "";
     sec.innerHTML = `
       ${!savedDecision && desk.proposed_actions.length ? `<div class="decision-subtabs" role="tablist" aria-label="Etapas da decisão"><button type="button" role="tab" data-decision-subtab="actions" aria-selected="${decisionSubtab === "actions"}">Escolher ações</button><button type="button" role="tab" data-decision-subtab="report" aria-selected="${decisionSubtab === "report"}">Relatório</button></div>` : ""}
       ${analysisHtml}
@@ -698,7 +698,7 @@
       }
       if (ledgerWatsonFilter?.limit) watsonRecords = watsonRecords.slice(0, ledgerWatsonFilter.limit);
       const filters = [["all", `Todas (${allTxs.length})`], ["in", `Entradas (${allTxs.filter((t) => t.hop_level < 0).length})`], ["hop1", `1º Salto (${allTxs.filter((t) => t.hop_level === 1).length})`], ["hop2", `Cascata 2º+ Salto (${allTxs.filter((t) => t.hop_level >= 2).length})`], ["disputes", `⚑ Relatos MED (${disputes.length})`]];
-      const filterButton = ([key, label]) => `<button type="button" class="fpill ${ledgerFilter === key ? "active" : ""}" data-context-ledger-filter="${key}" ${key === "watson" && !ledgerWatsonFilter ? "disabled title=\"Envie um pedido ao Watson primeiro\"" : ""}>${label}</button>`;
+      const filterButton = ([key, label]) => `<button type="button" class="fpill ${ledgerFilter === key ? "active" : ""}" data-context-ledger-filter="${key}" ${key === "watson" && !ledgerWatsonFilter ? "disabled title=\"Envie um pedido ao SafeOne AI primeiro\"" : ""}>${label}</button>`;
       const timelineOpen = $("#graph-timeline").classList.contains("is-open");
       const controls = `<div class="context-ledger-toolbar"><div class="filter-pills context-ledger-filters">${filters.map(filterButton).join("")}</div><button type="button" class="btn btn-secondary context-timeline-toggle" id="timeline-toggle" aria-expanded="${timelineOpen}" aria-controls="graph-timeline">${timelineOpen ? "Fechar linha do tempo" : "Ver linha do tempo"}</button></div>`;
       const activeFilter = ledgerSubtab === "watson" ? "watson" : ledgerFilter;
@@ -712,8 +712,8 @@
         return `<tr class="${item.disputed ? "row-disputed" : ""} ${timelineSelected === item.tx_id ? "row-highlighted" : ""}" data-context-tx="${esc(item.tx_id)}"><td class="mono">${esc(item.tx_id)}</td><td class="mono">${esc(new Date(item.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }))} <span class="muted">(-${number(item.minutes_ago)}m)</span></td><td><span class="hop-badge ${hopClass}">${esc(item.direction_label).replace(/ \(([^)]*Salto[^)]*)\)/, "<br>($1)")}</span></td><td><span class="mono">${esc(item.src_account_id)}</span><div class="small muted">${esc(item.src_institution)} · ${number(item.src_age_days)}d</div></td><td><span class="mono">${esc(item.dst_account_id)}</span><div class="small muted">${esc(item.dst_institution)} · <strong style="color:${item.dst_age_days < 30 ? "var(--red-600)" : "inherit"}">${number(item.dst_age_days)}d</strong></div></td><td class="mono">${esc(item.channel)}</td><td class="num"><strong>${esc(money(item.amount))}</strong></td><td>${item.disputed ? '<span class="mini-tag tag-disp ledger-dispute-badge">⚑ Contestada<br>MED</span>' : '<span class="muted small">Liquidada</span>'}</td></tr>`;
       }).join("");
       const watsonStatus = `${esc(ledgerWatsonStatus)}${ledgerWatsonFilter ? ` · ${watsonRecords.length} resultado(s)` : ""}`;
-      const watsonForm = `<form class="ledger-watson-form" id="ledger-watson-form"><div class="ledger-watson-controls"><span class="ledger-watson-icon" aria-hidden="true">✦</span><input id="ledger-watson-input" name="message" aria-label="Descreva as transações que deseja encontrar" maxlength="1000" required value="${esc(ledgerWatsonMessage)}" placeholder="Descreva o que deseja encontrar" ${ledgerWatsonBusy ? "disabled" : ""}><button type="submit" class="btn btn-primary" ${ledgerWatsonBusy ? "disabled" : ""}>${ledgerWatsonBusy ? `Consultando ${aiLoadingDots}` : "Pergunte ao Watson"}</button></div><p class="ledger-watson-status" role="status">${watsonStatus}</p></form>`;
-      const subtabs = `<div class="decision-subtabs" role="tablist" aria-label="Consulta do livro-razão"><button type="button" role="tab" data-ledger-subtab="transactions" aria-selected="${ledgerSubtab === "transactions"}">Transações</button><button type="button" role="tab" data-ledger-subtab="watson" aria-selected="${ledgerSubtab === "watson"}">Pesquisa com Watson</button></div>`;
+      const watsonForm = `<form class="ledger-watson-form" id="ledger-watson-form"><div class="ledger-watson-controls"><span class="ledger-watson-icon" aria-hidden="true">✦</span><input id="ledger-watson-input" name="message" aria-label="Descreva as transações que deseja encontrar" maxlength="1000" required value="${esc(ledgerWatsonMessage)}" placeholder="Descreva o que deseja encontrar" ${ledgerWatsonBusy ? "disabled" : ""}><button type="submit" class="btn btn-primary" ${ledgerWatsonBusy ? "disabled" : ""}>${ledgerWatsonBusy ? `Consultando ${aiLoadingDots}` : "Pergunte ao SafeOne AI"}</button></div><p class="ledger-watson-status" role="status">${watsonStatus}</p></form>`;
+      const subtabs = `<div class="decision-subtabs" role="tablist" aria-label="Consulta do livro-razão"><button type="button" role="tab" data-ledger-subtab="transactions" aria-selected="${ledgerSubtab === "transactions"}">Transações</button><button type="button" role="tab" data-ledger-subtab="watson" aria-selected="${ledgerSubtab === "watson"}">Pesquisa com SafeOne AI</button></div>`;
       const emptyMessage = ledgerSubtab === "watson" && !ledgerWatsonFilter ? "Descreva as transações que deseja encontrar." : "Nenhum registro para o filtro selecionado.";
       const html = `<div class="ep-box ep-fact"><div class="context-section-content">${subtabs}${ledgerSubtab === "watson" ? watsonForm : controls}${rows ? `<div class="table-scroll context-ledger-table"><table class="forensic-table">${colgroup}<thead><tr>${columns}</tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="context-note context-section-text">${emptyMessage}</p>`}</div></div>`;
 
@@ -726,7 +726,7 @@
     const accountId = inspected?.concrete_facts.account.account_id;
     if (!message || !accountId || ledgerWatsonBusy) return;
     const request = ++ledgerWatsonRequest;
-    ledgerWatsonMessage = message; ledgerWatsonFilter = null; ledgerWatsonBusy = true; ledgerWatsonStatus = "Watson está interpretando o pedido…";
+    ledgerWatsonMessage = message; ledgerWatsonFilter = null; ledgerWatsonBusy = true; ledgerWatsonStatus = "SafeOne AI está interpretando o pedido…";
     renderLedger();
     try {
       const response = await fetch("/api/watson/ledger-filter", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message, account_id: accountId }) });
@@ -1028,7 +1028,7 @@
       decisionReportsPending.add(accountId);
       reportButton.disabled = true;
       reportButton.innerHTML = `✦ Gerando relatório ${aiLoadingDots}`;
-      decisionMessage("Watson está preparando o relatório…");
+      decisionMessage("SafeOne AI está preparando o relatório…");
       try {
         const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}/decision/report`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ selected_action_ids: selectedIds }) });
         const data = await response.json().catch(() => ({}));
@@ -1051,7 +1051,7 @@
         decisionReportsPending.delete(accountId);
         if (inspected?.account_id === accountId && contextTab === "decisao") {
           const button = $("#btn-safeone-report");
-          if (button) { button.disabled = false; button.textContent = "✦ Gerar relatório com Watson"; }
+          if (button) { button.disabled = false; button.textContent = "✦ Gerar relatório com SafeOne AI"; }
         }
       }
       return;
@@ -1124,6 +1124,7 @@
     if (closed) {
       if ($("#graph-timeline").classList.contains("is-open")) $("#timeline-toggle")?.click();
       saveDecisionDraft();
+      contextTab = "financeiro";
       ++inspectRequest;
       inspected = null;
       state.selected = null;
@@ -1131,6 +1132,7 @@
       actionHoverFilter = null;
       ledgerHoverFilter = null;
       riskHoverFilter = null;
+      state.view = null;
       $("#context-identity").textContent = "Selecione um nó no grafo.";
       $("#context-body").textContent = "Clique em um nó para ver os dados da conta.";
       renderGraph();
@@ -1237,7 +1239,7 @@
       inspectAccount(node.dataset.nodeSelect);
     }
   });
-  // Ponte para o chat do Watson (watson.js): abrir, focar e destacar contas no grafo
+  // Ponte para o chat do SafeOne AI (watson.js): abrir, focar e destacar contas no grafo
   window.SafeOneGrafo = {
     current: () => state.current,
     selected: () => state.selected,

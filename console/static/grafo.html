@@ -9,11 +9,18 @@
 </head>
 <body class="graph-page">
   <header class="topbar graph-header">
-    <div class="brand-title">SafeOne <span class="brand-divider">/</span> Grafo de Vínculos e Camadas</div>
+    <div class="brand">
+      <div class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 32 32">
+          <path d="M16 2 4 7v8c0 7.5 5.1 13.4 12 15 6.9-1.6 12-7.5 12-15V7z" fill="#2563eb"/>
+          <path d="m10.5 16 4 4 7-8" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div class="brand-title">SafeOne</div>
+    </div>
     <div class="graph-header-actions">
       <button type="button" class="btn-top" id="btn-theme" title="Alternar entre modo Claro Pericial e modo Escuro SOC"><span id="theme-icon">☾</span> <span id="theme-label">Escuro SOC</span></button>
-      <button type="button" class="btn-top btn-top-accent" id="btn-watson" aria-expanded="false" aria-controls="watson-panel">✦ Watson</button>
-      <a class="btn-top" id="back-to-workbench" href="/">← Voltar à bancada</a>
+      <button type="button" class="btn-top btn-top-accent" id="btn-watson" aria-expanded="false" aria-controls="watson-panel">✦ SafeOne AI</button>
     </div>
   </header>
   <div class="graph-layout">
@@ -112,11 +119,11 @@
         <div class="graph-hint">Role para ampliar ou reduzir · Segure a rodinha para mover · Clique em um nó para destacá-lo</div>
       </div>
       <!-- Chat com o agente SafeOne no watsonx Orchestrate -->
-      <section class="watson-panel" id="watson-panel" aria-label="Chat com o Watson" hidden>
+      <section class="watson-panel" id="watson-panel" aria-label="Chat com o SafeOne AI" hidden>
         <header class="watson-head">
           <div>
-            <strong>Watson · SafeOne</strong>
-            <span class="watson-sub">watsonx Orchestrate · conta: <span class="mono" id="watson-target">—</span></span>
+            <strong>SafeOne AI</strong>
+            <span class="watson-sub">Conta: <span class="mono" id="watson-target">—</span></span>
           </div>
           <button type="button" class="watson-close" id="watson-close" aria-label="Fechar chat">✕</button>
         </header>
@@ -157,7 +164,7 @@
   </div>
   <script src="/static/viz-graph.js"></script>
   <script src="/static/viz-timeline.js"></script>
-  <script src="/static/grafo.js?v=16"></script>
+  <script src="/static/grafo.js?v=19"></script>
   <script src="/static/watson.js?v=2"></script>
 </body>
 </html>

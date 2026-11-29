@@ -411,12 +411,12 @@ def generate_decision_report(account_id: str, body: DecisionReportRequest) -> di
             raise HTTPException(503, str(exc)) from None
         report = result.get("text", "").strip()
         if not report:
-            raise HTTPException(502, "O Watson não retornou um relatório.")
+            raise HTTPException(502, "O SafeOne AI não retornou um relatório.")
         report = re.sub(r"^```(?:markdown|md)?\s*\n|\n```\s*$", "", report, flags=re.IGNORECASE).strip()
         report = _report_actions_section(report, facts["selected_actions"])
         if not any(re.search(rf"(?<![\w-]){re.escape(action_id)}(?![\w-])", report, re.IGNORECASE) for action_id in unselected_ids):
             return {"report": report}
-    raise HTTPException(502, "O Watson incluiu ações não selecionadas no relatório. Tente gerar novamente.")
+    raise HTTPException(502, "O SafeOne AI incluiu ações não selecionadas no relatório. Tente gerar novamente.")
 
 
 class DecisionSuggestionRequest(BaseModel):
@@ -522,7 +522,7 @@ def suggest_decision_actions(account_id: str, body: DecisionSuggestionRequest | 
                 candidates.append({"selected_action_ids": list(dict.fromkeys(ids)), "explanation": explanation[:2000], "decision_context_hash": context_hash})
         if len(candidates) == 1:
             return candidates[0]
-    raise HTTPException(502, "O Watson não conseguiu retornar uma seleção válida após nova tentativa. Nenhuma ação foi alterada; tente novamente.")
+    raise HTTPException(502, "O SafeOne AI não conseguiu retornar uma seleção válida após nova tentativa. Nenhuma ação foi alterada; tente novamente.")
 
 
 class LedgerCondition(BaseModel):
@@ -672,7 +672,7 @@ def watson_ledger_filter(body: LedgerFilterRequest) -> dict[str, Any]:
     except watson.WatsonError as exc:
         raise HTTPException(503, str(exc)) from None
     except (ValueError, KeyError, TypeError, ValidationError):
-        raise HTTPException(502, "O Watson não retornou um filtro válido. Tente reformular o pedido.") from None
+        raise HTTPException(502, "O SafeOne AI não retornou um filtro válido. Tente reformular o pedido.") from None
 
 
 @app.get("/api/watson/status")
@@ -708,4 +708,4 @@ app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 @app.get("/", include_in_schema=False)
 def serve_index():
-    return FileResponse(ROOT / "static" / "index.html")
+    return FileResponse(ROOT / "static" / "grafo.html")

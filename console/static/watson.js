@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Watson no grafo: chat com o agente SafeOne (watsonx Orchestrate)
+   SafeOne AI no grafo: chat com o agente SafeOne (watsonx Orchestrate)
    - A pergunta vai ao servidor do console (/api/watson/chat), que fala com o
      Orchestrate; a API key nunca chega ao navegador.
    - As contas citadas na resposta acendem no grafo e viram atalhos clicáveis.
@@ -125,7 +125,7 @@
     const message = text.trim();
     if (!message || chat.busy) return null;
     addMessage("user", esc(message));
-    const pending = addMessage("agent", `<span class="watson-typing">Watson está analisando ${aiLoadingDots}</span>`);
+    const pending = addMessage("agent", `<span class="watson-typing">SafeOne AI está analisando ${aiLoadingDots}</span>`);
     setBusy(true);
 
     // Se a pergunta cita uma conta que não está no grafo, abre essa conta primeiro
@@ -191,7 +191,7 @@
           const res = await fetch(`/api/accounts/${encodeURIComponent(id)}/feedback`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ was_fraud: wasFraud, analyst_name: analystName(), comment: "Recalibrado pelo Watson" }),
+            body: JSON.stringify({ was_fraud: wasFraud, analyst_name: analystName(), comment: "Recalibrado pelo SafeOne AI" }),
           });
           const fb = await res.json();
           if (!res.ok) throw new Error(fb.detail || `Erro ${res.status}`);
@@ -228,12 +228,12 @@
       if (!chat.configured) {
         addMessage(
           "agent",
-          `<p class="watson-error">Watson ainda não configurado neste console.</p><p>Crie <code>console/.env</code> com <code>WXO_API_KEY=&lt;sua API key do Orchestrate&gt;</code> e reinicie o servidor.</p>`
+          `<p class="watson-error">SafeOne AI ainda não configurado neste console.</p><p>Crie <code>console/.env</code> com <code>WXO_API_KEY=&lt;sua API key do Orchestrate&gt;</code> e reinicie o servidor.</p>`
         );
       } else if (!list.children.length) {
         addMessage(
           "agent",
-          `<p>Olá! Sou o SafeOne no watsonx Orchestrate. Pergunte sobre a conta aberta no grafo ou use os atalhos acima. As contas que eu citar acendem no grafo.</p>`
+          `<p>Olá! Sou o SafeOne AI. Pergunte sobre a conta aberta no grafo ou use os atalhos acima. As contas que eu citar acendem no grafo.</p>`
         );
       }
     }
