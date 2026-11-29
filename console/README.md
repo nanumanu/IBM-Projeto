@@ -36,3 +36,24 @@ python -m unittest discover -s console -p "test_*.py" -v
    - Use a aba **Consulta Livre** (filtro `PJ` ou atalho rápido) para verificar a estabilidade histórica de 30 dias frente às entradas pulverizadas de varejo.
 4. **Copiloto SafeOne (`💬 Agente SafeOne`):**
    - Abra a gaveta lateral para copiar comandos contextualizados da conta em foco ou conectar o webchat ao vivo preenchendo `console/static/config.js`.
+
+## Watson no grafo (watsonx Orchestrate)
+
+Na página do grafo (`/static/grafo.html`), o botão **✦ Watson** abre um chat com o agente SafeOne
+publicado no watsonx Orchestrate. O console faz a ponte pela API do Orchestrate; a API key fica
+só no servidor.
+
+1. No Orchestrate: perfil → **Settings** → **API details** → **Generate API key**.
+2. Copie `console/.env.example` para `console/.env` e preencha `WXO_API_KEY` (o `.env` é ignorado pelo Git).
+3. Reinicie o servidor (`uvicorn console.server:app --port 8090`).
+
+O que o chat faz:
+
+- Envia a pergunta com a conta aberta no grafo como contexto ("para onde foi o dinheiro?" já sabe qual conta).
+- Destaca no grafo as contas citadas na resposta; clicar numa conta abre ou foca ela.
+- Atalhos: investigar, rastro do dinheiro, **hipóteses legítimas**, consulta de contas em linguagem
+  natural e **recalibração dos pesos** (Era fraude / Era legítima). Na recalibração, o console aplica
+  o mesmo aprendizado que o agente registrou e mostra os pesos antes e depois.
+
+As hipóteses legítimas dependem da regra correspondente nas instruções do agente SafeOne
+(`orchestrate/agentes/safeone.yaml`). O chat usa a versão de rascunho (Draft) do agente.

@@ -10,7 +10,10 @@
 <body class="graph-page">
   <header class="topbar graph-header">
     <div class="brand-title">SafeOne <span class="brand-divider">/</span> Grafo de Vínculos e Camadas</div>
-    <a class="btn-top" id="back-to-workbench" href="/">← Voltar à bancada</a>
+    <div class="graph-header-actions">
+      <button type="button" class="btn-top btn-top-accent" id="btn-watson" aria-expanded="false" aria-controls="watson-panel">✦ Watson</button>
+      <a class="btn-top" id="back-to-workbench" href="/">← Voltar à bancada</a>
+    </div>
   </header>
   <div class="graph-layout">
     <aside class="zone-query" id="zone-query" aria-label="Zona de Triagem e Consulta">
@@ -107,6 +110,29 @@
       <div class="graph-bottom-bar">
         <div class="graph-hint">Role para ampliar ou reduzir · Segure a rodinha para mover · Clique em um nó para destacá-lo</div>
       </div>
+      <!-- Chat com o agente SafeOne no watsonx Orchestrate -->
+      <section class="watson-panel" id="watson-panel" aria-label="Chat com o Watson" hidden>
+        <header class="watson-head">
+          <div>
+            <strong>Watson · SafeOne</strong>
+            <span class="watson-sub">watsonx Orchestrate · conta: <span class="mono" id="watson-target">—</span></span>
+          </div>
+          <button type="button" class="watson-close" id="watson-close" aria-label="Fechar chat">✕</button>
+        </header>
+        <div class="watson-quick">
+          <button type="button" data-watson-quick="investigate">Investigar</button>
+          <button type="button" data-watson-quick="trail">Rastro do dinheiro</button>
+          <button type="button" data-watson-quick="hypotheses">Hipóteses legítimas</button>
+          <button type="button" data-watson-search>Consultar contas</button>
+          <button type="button" data-watson-weight="fraud" title="Registra como fraude e recalibra os pesos">Era fraude</button>
+          <button type="button" data-watson-weight="legit" title="Registra como falso positivo e recalibra os pesos">Era legítima</button>
+        </div>
+        <div class="watson-messages" id="watson-messages" aria-live="polite"></div>
+        <form class="watson-form" id="watson-form">
+          <textarea id="watson-input" rows="2" placeholder="Pergunte em linguagem natural… (Enter envia)"></textarea>
+          <button type="submit" id="watson-send">Enviar</button>
+        </form>
+      </section>
       </div>
       <section class="graph-timeline" id="graph-timeline" aria-label="Linha do tempo" aria-hidden="true" inert>
         <div class="graph-timeline-inner"><div class="graph-timeline-heading"><strong>Linha do Tempo Forense (24h)</strong></div><div class="context-timeline" id="timeline-content"></div></div>
@@ -131,5 +157,6 @@
   <script src="/static/viz-graph.js"></script>
   <script src="/static/viz-timeline.js"></script>
   <script src="/static/grafo.js"></script>
+  <script src="/static/watson.js"></script>
 </body>
 </html>

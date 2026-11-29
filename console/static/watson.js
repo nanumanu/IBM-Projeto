@@ -1,0 +1,259 @@
+/* ==========================================================================
+   Watson no grafo: chat com o agente SafeOne (watsonx Orchestrate)
+   - A pergunta vai ao servidor do console (/api/watson/chat), que fala com o
+     Orchestrate; a API key nunca chega ao navegador.
+   - As contas citadas na resposta acendem no grafo e viram atalhos clicáveis.
+   - Atalhos: investigar, rastro do dinheiro, hipóteses legítimas, consulta em
+     linguagem natural e recalibração dos pesos (fraude / legítimo).
+   ========================================================================== */
+(function () {
+  "use strict";
+
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const NUM = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
+  const ACC_RE = /\bACC-\d{3,6}\b/g;
+  const grafo = () => window.SafeOneGrafo;
+  const analystName = () => {
+    try {
+      return localStorage.getItem("safeone.analyst_name") || "";
+    } catch {
+      return "";
+    }
+  };
+
+  const chat = { threadId: null, busy: false, configured: null };
+  const panel = $("#watson-panel");
+  const list = $("#watson-messages");
+  const input = $("#watson-input");
+
+  // ------------------------------------------------------------------ Mensagens
+  // Markdown simples da resposta do agente: negrito, código, listas e tabelas.
+  function renderMarkdown(text) {
+    const lines = esc(text).split(/\r?\n/);
+    const out = [];
+    let table = [];
+    const inline = (s) =>
+      s
+        .replace(/&lt;br\s*\/?&gt;/gi, "<br>")
+        .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(ACC_RE, (id) => `<button type="button" class="watson-acc" data-watson-acc="${id}">${id}</button>`);
+    const flushTable = () => {
+      if (!table.length) return;
+      const rows = table;
+      out.push(
+        `<table class="watson-table">${rows
+          .map((r, i) => {
+            const cells = r.replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
+            const tag = i === 0 ? "th" : "td";
+            return `<tr>${cells.map((c) => `<${tag}>${c}</${tag}>`).join("")}</tr>`;
+          })
+          .join("")}</table>`
+      );
+      table = [];
+    };
+    for (const line of lines) {
+      if (/^\s*\|.*\|\s*$/.test(line)) {
+        if (!/^\s*\|?[\s:|-]+\|?\s*$/.test(line)) table.push(line.trim());
+        continue;
+      }
+      flushTable();
+      if (/^\s*#{1,6}\s/.test(line)) out.push(`<p class="watson-h">${inline(line.replace(/^\s*#{1,6}\s/, ""))}</p>`);
+      else if (/^\s*[-*•]\s/.test(line)) out.push(`<p class="watson-li">${inline(line.replace(/^\s*[-*•]\s/, ""))}</p>`);
+      else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+    }
+    flushTable();
+    return out.join("");
+  }
+
+  function addMessage(role, html) {
+    const el = document.createElement("div");
+    el.className = `watson-msg watson-${role}`;
+    el.innerHTML = html;
+    list.appendChild(el);
+    list.scrollTop = list.scrollHeight;
+    return el;
+  }
+
+  function setBusy(on) {
+    chat.busy = on;
+    $("#watson-send").disabled = on;
+    panel.classList.toggle("is-busy", on);
+  }
+
+  // ------------------------------------------------------------------ Envio
+  async function send(text, { onReply } = {}) {
+    const message = text.trim();
+    if (!message || chat.busy) return null;
+    addMessage("user", esc(message));
+    const pending = addMessage("agent", `<span class="watson-typing">Watson está analisando…</span>`);
+    setBusy(true);
+
+    // Se a pergunta cita uma conta que não está no grafo, abre essa conta primeiro
+    const asked = message.match(ACC_RE) || [];
+    if (asked[0] && grafo() && asked[0] !== grafo().current() && !grafo().hasNode(asked[0])) {
+      grafo().open(asked[0]);
+    }
+
+    try {
+      const res = await fetch("/api/watson/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message,
+          thread_id: chat.threadId,
+          focus_account: grafo()?.current() || null,
+          selected_account: grafo()?.selected() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Erro ${res.status}`);
+      chat.threadId = data.thread_id || chat.threadId;
+      pending.innerHTML = renderMarkdown(data.text);
+
+      const inGraph = (data.accounts || []).filter((id) => grafo()?.hasNode(id));
+      if (inGraph.length) {
+        grafo().highlight(inGraph);
+        pending.insertAdjacentHTML(
+          "beforeend",
+          `<p class="watson-note">Destacado no grafo: ${inGraph.map((id) => `<button type="button" class="watson-acc" data-watson-acc="${id}">${id}</button>`).join(" ")} <button type="button" class="watson-link" data-watson-clear>limpar</button></p>`
+        );
+      }
+      if (onReply) await onReply(data, pending);
+      return data;
+    } catch (err) {
+      pending.innerHTML = `<p class="watson-error">${esc(err.message)}</p>`;
+      return null;
+    } finally {
+      setBusy(false);
+      list.scrollTop = list.scrollHeight;
+    }
+  }
+
+  // ------------------------------------------------------------------ Atalhos
+  function targetAccount() {
+    return grafo()?.selected() || grafo()?.current() || null;
+  }
+
+  const QUICK = {
+    investigate: (id) => `Investigue a conta ${id}.`,
+    trail: (id) => `Para onde foi o dinheiro da conta ${id}?`,
+    hypotheses: (id) =>
+      `Para a conta ${id}, quais hipóteses alternativas legítimas poderiam explicar esse padrão (por exemplo aluguel dividido, comércio, folha de pagamento, vaquinha)? ` +
+      `Para cada uma, diga qual dado do rastro a apoia ou enfraquece e o que o analista deveria verificar. Não registre nenhuma decisão.`,
+  };
+
+  async function recalibrate(id, wasFraud) {
+    const prompt = `Registre que a conta ${id} era ${wasFraud ? "fraude" : "legítima (falso positivo)"} e mostre os pesos antes e depois.`;
+    await send(prompt, {
+      onReply: async (_data, bubble) => {
+        // Aplica o mesmo aprendizado no console, para o score do grafo refletir os novos pesos
+        try {
+          const res = await fetch(`/api/accounts/${encodeURIComponent(id)}/feedback`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ was_fraud: wasFraud, analyst_name: analystName(), comment: "Recalibrado pelo Watson" }),
+          });
+          const fb = await res.json();
+          if (!res.ok) throw new Error(fb.detail || `Erro ${res.status}`);
+          const changes = Object.entries(fb.weight_changes || {})
+            .map(([label, c]) => `${esc(label)}: ${NUM.format(c.before)} → ${NUM.format(c.after)}`)
+            .join(" · ");
+          bubble.insertAdjacentHTML(
+            "beforeend",
+            `<p class="watson-note">Pesos aplicados no console${fb.score_before != null ? ` · score ${NUM.format(fb.score_before)} → ${NUM.format(fb.score_after_learning)}` : ""}${changes ? `<br>${changes}` : ""}</p>`
+          );
+          await grafo()?.refresh();
+        } catch (err) {
+          bubble.insertAdjacentHTML("beforeend", `<p class="watson-error">Não foi possível aplicar os pesos no console: ${esc(err.message)}</p>`);
+        }
+      },
+    });
+  }
+
+  // ------------------------------------------------------------------ Painel
+  async function openPanel() {
+    panel.hidden = false;
+    $("#btn-watson").setAttribute("aria-expanded", "true");
+    if (chat.configured === null) {
+      try {
+        const st = await fetch("/api/watson/status").then((r) => r.json());
+        chat.configured = st.configured;
+      } catch {
+        chat.configured = false;
+      }
+      if (!chat.configured) {
+        addMessage(
+          "agent",
+          `<p class="watson-error">Watson ainda não configurado neste console.</p><p>Crie <code>console/.env</code> com <code>WXO_API_KEY=&lt;sua API key do Orchestrate&gt;</code> e reinicie o servidor.</p>`
+        );
+      } else if (!list.children.length) {
+        addMessage(
+          "agent",
+          `<p>Olá! Sou o SafeOne no watsonx Orchestrate. Pergunte sobre a conta aberta no grafo ou use os atalhos acima. As contas que eu citar acendem no grafo.</p>`
+        );
+      }
+    }
+    updateTarget();
+    input.focus();
+  }
+
+  function closePanel() {
+    panel.hidden = true;
+    $("#btn-watson").setAttribute("aria-expanded", "false");
+  }
+
+  function updateTarget() {
+    const id = targetAccount();
+    $("#watson-target").textContent = id || "nenhuma conta aberta";
+    panel.querySelectorAll("[data-watson-quick], [data-watson-weight]").forEach((b) => (b.disabled = !id));
+  }
+
+  $("#btn-watson").addEventListener("click", () => (panel.hidden ? openPanel() : closePanel()));
+  $("#watson-close").addEventListener("click", closePanel);
+
+  $("#watson-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const text = input.value;
+    input.value = "";
+    send(text);
+  });
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && !ev.shiftKey) {
+      ev.preventDefault();
+      $("#watson-form").requestSubmit();
+    }
+  });
+
+  panel.addEventListener("click", (ev) => {
+    const quick = ev.target.closest("[data-watson-quick]");
+    if (quick) {
+      const id = targetAccount();
+      if (id) send(QUICK[quick.dataset.watsonQuick](id));
+      return;
+    }
+    if (ev.target.closest("[data-watson-search]")) {
+      input.value = "Quais contas ";
+      input.focus();
+      return;
+    }
+    const weight = ev.target.closest("[data-watson-weight]");
+    if (weight) {
+      const id = targetAccount();
+      if (id) recalibrate(id, weight.dataset.watsonWeight === "fraud");
+      return;
+    }
+    const acc = ev.target.closest("[data-watson-acc]");
+    if (acc) {
+      const id = acc.dataset.watsonAcc;
+      if (grafo()?.hasNode(id)) grafo().inspect(id);
+      else grafo()?.open(id);
+      return;
+    }
+    if (ev.target.closest("[data-watson-clear]")) grafo()?.clearHighlight();
+  });
+
+  // Mantém o rótulo "conta em foco" do painel em dia quando o analista clica no grafo
+  document.addEventListener("click", () => setTimeout(() => !panel.hidden && updateTarget(), 0));
+})();

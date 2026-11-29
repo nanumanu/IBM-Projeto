@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from console import forensics as fx
+from console import watson
 from console.forensics import st, unwrap
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -266,6 +267,34 @@ def submit_feedback(account_id: str, body: FeedbackRequest) -> dict[str, Any]:
     }
     SESSION["cases"].setdefault(aid, {})["feedback"] = enriched
     return enriched
+
+
+class WatsonChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    thread_id: str | None = Field(None, max_length=80)
+    focus_account: str | None = Field(None, max_length=20)
+    selected_account: str | None = Field(None, max_length=20)
+
+
+@app.get("/api/watson/status")
+def watson_status() -> dict[str, Any]:
+    """Diz se o console tem credenciais para falar com o agente SafeOne no Orchestrate."""
+    return watson.status()
+
+
+@app.post("/api/watson/chat")
+def watson_chat(body: WatsonChatRequest) -> dict[str, Any]:
+    """Envia a pergunta do analista ao agente SafeOne, com a conta aberta no grafo como contexto."""
+    context = {k: v for k, v in {"focus_account": body.focus_account, "selected_account": body.selected_account}.items() if v}
+    message = body.message.strip()
+    # Sem número de conta na pergunta, avisa o agente qual conta está aberta no grafo
+    if context and not watson.ACCOUNT_RE.search(message):
+        ref = context.get("selected_account") or context.get("focus_account")
+        message = f"{message}\n\n(Conta aberta no grafo do analista: {ref})"
+    try:
+        return watson.chat(message, body.thread_id, context or None)
+    except watson.WatsonError as exc:
+        raise HTTPException(503, str(exc)) from None
 
 
 @app.post("/api/reset")

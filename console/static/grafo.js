@@ -944,6 +944,41 @@
       inspectAccount(node.dataset.nodeSelect);
     }
   });
+  // Ponte para o chat do Watson (watson.js): abrir, focar e destacar contas no grafo
+  window.SafeOneGrafo = {
+    current: () => state.current,
+    selected: () => state.selected,
+    hasNode: (id) => !!state.ws?.topology.nodes.some((n) => n.account_id === id),
+    open(id) {
+      if ($("#graph-timeline").classList.contains("is-open")) $("#timeline-toggle")?.click();
+      inspector.hidden = true;
+      $(".graph-layout").classList.remove("inspector-open", "context-rail-closed");
+      return openAccount(id, { fitGraph: true });
+    },
+    inspect: (id) => inspectAccount(id),
+    highlight(ids) {
+      if (!state.ws) return;
+      const nodes = new Set(ids.filter((id) => state.ws.topology.nodes.some((n) => n.account_id === id)));
+      if (!nodes.size) return;
+      nodes.add(state.current);
+      const txs = state.ws.concrete_facts.transactions.filter((t) => nodes.has(t.src_account_id) && nodes.has(t.dst_account_id));
+      state.graphFilter = { type: "evidence", nodes: [...nodes], transactions: txs.map((t) => t.tx_id), source: "watson" };
+      renderGraph();
+    },
+    clearHighlight() {
+      if (state.graphFilter?.source !== "watson") return;
+      state.graphFilter = null;
+      renderGraph();
+    },
+    async refresh() {
+      const wasInspecting = !inspector.hidden && inspected ? inspected.account_id : null;
+      state.overview = await api("/api/overview");
+      renderQueue();
+      if (state.current) await openAccount(state.current);
+      if (wasInspecting) inspectAccount(wasInspecting);
+    },
+  };
+
   try { if (localStorage.getItem("safeone.theme") === "dark") document.documentElement.setAttribute("data-theme", "dark"); } catch (_) {}
   api("/api/overview").then((data) => {
     state.overview = data;
