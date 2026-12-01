@@ -270,3 +270,59 @@ class WatsonRoutesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetryTest(unittest.TestCase):
+    """O SafeOne às vezes recusa ou foge do formato; o console repete antes de mostrar erro."""
+
+    def reply(self, text, thread="t1"):
+        return {"text": text, "raw_text": text, "thread_id": thread, "accounts": []}
+
+    def test_recusa_curta_e_repetida_na_mesma_conversa(self):
+        replies = [self.reply("Desculpe, não posso ajudar com isso."), self.reply("Dossiê da ACC-900001: score 100.")]
+        with mock.patch.object(watson, "_chat_once", side_effect=replies) as once:
+            result = watson.chat("Investigue a conta ACC-900001.")
+        self.assertEqual(result["text"], "Dossiê da ACC-900001: score 100.")
+        self.assertEqual(result["attempts"], 2)
+        self.assertEqual(once.call_args_list[1].args[1], "t1")
+
+    def test_resposta_vazia_e_repetida(self):
+        with mock.patch.object(watson, "_chat_once", side_effect=[self.reply(""), self.reply("Pronto.")]):
+            self.assertEqual(watson.chat("oi")["text"], "Pronto.")
+
+    def test_texto_longo_com_desculpe_nao_e_recusa(self):
+        long_text = "Desculpe, não encontrei contestações. " + "Rastro detalhado. " * 40
+        self.assertFalse(watson.looks_like_refusal(long_text))
+        self.assertTrue(watson.looks_like_refusal("I'm sorry, I can't help with that."))
+
+    def test_para_depois_do_limite_de_tentativas(self):
+        refusal = self.reply("Não consigo gerar essa resposta.")
+        with mock.patch.object(watson, "_chat_once", return_value=refusal) as once:
+            result = watson.chat("gere o relatório")
+        self.assertEqual(once.call_count, watson.MAX_ATTEMPTS)
+        self.assertEqual(result["text"], "Não consigo gerar essa resposta.")
+
+    def test_erro_5xx_repete_e_4xx_nao(self):
+        server_error = watson.WatsonError("erro 500")
+        server_error.retryable = True
+        with mock.patch.object(watson, "_chat_once", side_effect=[server_error, self.reply("ok")]):
+            self.assertEqual(watson.chat("oi")["text"], "ok")
+        with mock.patch.object(watson, "_chat_once", side_effect=watson.WatsonError("erro 400")) as once:
+            with self.assertRaises(watson.WatsonError):
+                watson.chat("oi")
+        self.assertEqual(once.call_count, 1)
+
+    def test_navegacao_repete_quando_json_vem_quebrado(self):
+        from console import server
+        cases = [{"account_id": "ACC-900001", "holder": "Renan Moura", "score": 100}]
+        replies = [{"text": "Claro! O caso mais grave é o da Renan."}, {"text": '{"account_ids":["ACC-900001"],"message":"Maior score."}'}]
+        with mock.patch.object(server, "get_overview", return_value={"cases": cases}), mock.patch.object(watson, "chat", side_effect=replies) as chat:
+            result = server.navigate_from_chat(server.CaseNavigationRequest(message="abra o caso mais grave"))
+        self.assertEqual(result["account_id"], "ACC-900001")
+        self.assertIn("não pôde ser lida", chat.call_args_list[1].args[0])
+
+    def test_chat_vazio_mostra_mensagem_amigavel(self):
+        client = TestClient(app)
+        with mock.patch.object(watson, "chat", return_value={"text": "", "thread_id": None, "accounts": []}):
+            res = client.post("/api/watson/chat", json={"message": "oi"})
+        self.assertIn("não conseguiu responder", res.json()["text"])

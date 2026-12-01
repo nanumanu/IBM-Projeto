@@ -9,6 +9,10 @@ Cenários plantados:
   ACC-900001  conta-laranja (deve abrir caso com score alto)
   ACC-900010  loja legítima com muitas origens (NÃO deve abrir caso)
   ACC-900020  república de estudantes (abre caso, mas é falso positivo)
+  ACC-900030  golpe do falso parente (conta nova, repasse de 92% para ACC-900031)
+  ACC-900040  conta antiga sequestrada (anos de uso normal, de repente coletora)
+  ACC-900050  vaquinha para hospital (abre caso, mas é falso positivo)
+  ACC-900060  segunda rede de laranjas, menor (repasse para ACC-900061 e ACC-900062)
 """
 import random
 from collections import defaultdict, deque
@@ -122,6 +126,60 @@ def _build_world(seed: int = 42) -> dict:
         disputes.append({"transaction_id": t["id"], "src": t["src"], "dst": t["dst"],
                          "amount": t["amount"], "reason": rng.choice(DISPUTE_REASONS),
                          "at": now - timedelta(minutes=rng.randint(5, 15))})
+
+    # Cenários 4 a 7 usam um sorteio próprio, para não mudar os números dos cenários 1 a 3.
+    rng2 = random.Random(seed + 1)
+
+    def dispute(t, reason):
+        disputes.append({"transaction_id": t["id"], "src": t["src"], "dst": t["dst"], "amount": t["amount"],
+                         "reason": reason, "at": now - timedelta(minutes=rng2.randint(5, 20))})
+
+    def victims_from(inst_codes, low, high, start, end):
+        return [tx(rng2.choice(by_inst[c]), None, rng2.uniform(low, high), rng2.randint(start, end))
+                for c in inst_codes]
+
+    def receive(target, txs_):
+        for t in txs_:
+            t["dst"] = target
+        return txs_
+
+    # cenário 4: golpe do falso parente (conta nova, repasse quase total, 2 contestações)
+    parente = acc("ACC-900030", "BCO13", "Wellington Brás", 3)
+    p_hop = acc("ACC-900031", "BCO06", "Tainá Rocha", 5)
+    p_in = receive(parente, victims_from(["BCO01", "BCO02", "BCO04", "BCO05", "BCO08", "BCO09", "BCO11", "BCO14"],
+                                         1200, 3800, 35, 100))
+    tx(parente, p_hop, sum(t["amount"] for t in p_in) * 0.92, 25)
+    for t in rng2.sample(p_in, 2):
+        dispute(t, "Golpe do falso parente pelo WhatsApp")
+
+    # cenário 5: conta antiga sequestrada (histórico normal, de repente vira coletora)
+    sequestrada = acc("ACC-900040", "BCO04", "Cláudia Ferraz", 1400)
+    s_hop = acc("ACC-900041", "BCO10", "Edson Paixão", 2)
+    for _ in range(20):
+        tx(rng2.choice(normal), sequestrada, rng2.uniform(50, 300), rng2.randint(3 * 1440, 30 * 1440))
+    s_in = receive(sequestrada, victims_from(["BCO01", "BCO02", "BCO03", "BCO05", "BCO06", "BCO07", "BCO08",
+                                              "BCO09", "BCO11", "BCO12", "BCO14"], 900, 2500, 30, 105))
+    s_total = sum(t["amount"] for t in s_in)
+    tx(sequestrada, s_hop, s_total * 0.60, 22)
+    tx(sequestrada, s_hop, s_total * 0.35, 12)
+    dispute(rng2.choice(s_in), "Falso funcionário pediu transferência")
+
+    # cenário 6: vaquinha para conta de hospital (abre caso, mas é falso positivo)
+    vaquinha = acc("ACC-900050", "BCO07", "Luana Teixeira", 240)
+    hospital = acc("ACC-900051", "BCO03", "Hospital Santa Clara", 6000, "PJ")
+    v_in = receive(vaquinha, victims_from([codes[i % 14] for i in range(30)], 60, 180, 10, 115))
+    tx(vaquinha, hospital, sum(t["amount"] for t in v_in) * 0.85, 8, "TED")
+
+    # cenário 7: segunda rede de laranjas, menor (repasse em dois destinos)
+    laranja2 = acc("ACC-900060", "BCO10", "Diogo Matos", 15)
+    l_hop1 = acc("ACC-900061", "BCO13", "Sabrina Leal", 8)
+    l_hop2 = acc("ACC-900062", "BCO06", "Murilo Antunes", 12)
+    l_in = receive(laranja2, victims_from(["BCO01", "BCO03", "BCO05", "BCO07", "BCO09", "BCO11", "BCO12"],
+                                          700, 2200, 40, 110))
+    l_total = sum(t["amount"] for t in l_in)
+    tx(laranja2, l_hop1, l_total * 0.50, 30)
+    tx(laranja2, l_hop2, l_total * 0.30, 18)
+    dispute(rng2.choice(l_in), "Falsa central de atendimento")
     return {"now": now, "accounts": accounts, "txs": txs, "disputes": disputes}
 
 

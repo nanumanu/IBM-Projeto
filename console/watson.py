@@ -23,6 +23,23 @@ IAM_URL = "https://iam.cloud.ibm.com/identity/token"
 DEFAULT_INSTANCE_URL = "https://api.eu-de.watson-orchestrate.cloud.ibm.com/instances/7985a5a5-619f-4b31-a5ae-7aa22de60432"
 DEFAULT_AGENT_ID = "023f06d8-17cc-47b2-affc-b96e82f4c6c6"
 ACCOUNT_RE = re.compile(r"\bACC-\d{3,6}\b")
+# Às vezes o modelo recusa ou devolve a mensagem padrão do Orchestrate em vez de responder;
+# apertar de novo costuma resolver, então o console repete sozinho antes de mostrar.
+MAX_ATTEMPTS = 3
+REFUSAL_RE = re.compile(
+    r"n[ãa]o (?:posso|consigo|sou capaz de|tenho como) (?:te )?(?:ajudar|gerar|responder|atender|processar|fornecer|realizar)"
+    r"|desculpe,? (?:mas )?n[ãa]o"
+    r"|\bI(?:'m| am)? (?:sorry|unable|not able)\b|\bI can(?:not|'t)\b"
+    r"|searched my knowledge base|might have information related to your query",
+    re.IGNORECASE,
+)
+REFUSAL_MAX_LEN = 400
+
+
+def looks_like_refusal(text: str) -> bool:
+    """Resposta vazia ou recusa curta. Respostas longas (dossiês) nunca contam como recusa."""
+    text = (text or "").strip()
+    return not text or (len(text) <= REFUSAL_MAX_LEN and bool(REFUSAL_RE.search(text)))
 
 _token: dict[str, Any] = {"value": None, "expires_at": 0.0}
 
@@ -105,7 +122,29 @@ def extract_text(body: dict[str, Any]) -> str:
 
 
 def chat(message: str, thread_id: str | None = None, context: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Envia uma mensagem ao agente SafeOne e devolve texto, thread e contas citadas."""
+    """Envia uma mensagem ao agente SafeOne e devolve texto, thread e contas citadas.
+
+    Se o agente recusar, devolver texto vazio ou o Orchestrate falhar com erro 5xx, repete a
+    mesma pergunta na mesma conversa (como o analista faria apertando de novo), até MAX_ATTEMPTS.
+    """
+    result: dict[str, Any] | None = None
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            result = _chat_once(message, thread_id, context)
+        except WatsonError as exc:
+            if not getattr(exc, "retryable", False) or attempt == MAX_ATTEMPTS:
+                raise
+            continue
+        if not looks_like_refusal(result["raw_text"]):
+            break
+        thread_id = result["thread_id"] or thread_id
+    assert result is not None
+    result.pop("raw_text")
+    result["attempts"] = attempt
+    return result
+
+
+def _chat_once(message: str, thread_id: str | None, context: dict[str, Any] | None) -> dict[str, Any]:
     cfg = _cfg()
     if not cfg["api_key"]:
         raise WatsonError("SafeOne AI não configurado: defina WXO_API_KEY em console/.env.")
@@ -129,16 +168,19 @@ def chat(message: str, thread_id: str | None = None, context: dict[str, Any] | N
             _token["value"] = None
             raise WatsonError("Token do Orchestrate expirado ou inválido. Tente de novo.")
         if res.status_code >= 400:
-            raise WatsonError(f"O Orchestrate respondeu com erro {res.status_code}.")
+            error = WatsonError(f"O Orchestrate respondeu com erro {res.status_code}.")
+            error.retryable = res.status_code >= 500
+            raise error
         try:
             body = res.json()
         except ValueError:
             raise WatsonError("O SafeOne AI retornou uma resposta inválida. Tente novamente.") from None
 
     # O modelo às vezes escreve "ACC‑900001" com hífen não separável; normaliza para o grafo achar a conta
-    text = (extract_text(body) or "O agente não devolveu texto.").replace("‑", "-").replace("‐", "-")
+    text = extract_text(body).replace("‑", "-").replace("‐", "-")
     return {
         "text": text,
+        "raw_text": text,
         "thread_id": body.get("thread_id") or thread_id,
         "accounts": list(dict.fromkeys(ACCOUNT_RE.findall(text))),
     }

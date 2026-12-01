@@ -115,9 +115,13 @@ class ConsoleForensicsTests(unittest.TestCase):
     def test_overview_paridade_com_agente(self) -> None:
         ov = server.get_overview()
         case_ids = [c["account_id"] for c in ov["cases"]]
-        self.assertEqual(case_ids, ["ACC-900001", "ACC-900020"])
-        self.assertEqual(ov["cases"][0]["score"], 100.0)
-        self.assertEqual(ov["cases"][1]["score"], 65.0)
+        self.assertEqual(case_ids, ["ACC-900001", "ACC-900030", "ACC-900040", "ACC-900060", "ACC-900050", "ACC-900020"])
+        scores = {c["account_id"]: c["score"] for c in ov["cases"]}
+        self.assertEqual(scores["ACC-900001"], 100.0)
+        self.assertEqual(scores["ACC-900020"], 65.0)
+        # Contas de destino e a loja legítima não entram na fila
+        for aid in ("ACC-900010", "ACC-900031", "ACC-900041", "ACC-900051", "ACC-900061", "ACC-900062"):
+            self.assertNotIn(aid, scores)
         # Ganho real do bloqueio em cascata MED 2.0 sobre o MED 1.0 isolado
         self.assertGreater(
             ov["kpis"]["med2_cascade_recoverable_total"],

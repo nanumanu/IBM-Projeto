@@ -84,6 +84,31 @@ def _world() -> dict[str, Any]:
     return st._build_world()
 
 
+JSON_RETRY_HINT = "\n\nA resposta anterior não pôde ser lida. Responda novamente somente com o JSON pedido, sem Markdown e sem texto fora dele."
+
+
+def _strip_json_fence(text: str) -> str:
+    return re.sub(r"^```(?:json)?\s*|\s*```$", "", (text or "").strip(), flags=re.IGNORECASE)
+
+
+def _ask_watson_json(prompt: str, parse: Any, context: dict[str, Any] | None, error_message: str) -> Any:
+    """Pede uma resposta em JSON ao SafeOne AI e repete quando ela vem fora do formato.
+
+    `parse` recebe o texto e levanta ValueError/TypeError/KeyError/ValidationError se ele não servir.
+    Falha de conexão vira 503; resposta inválida em todas as tentativas vira 502.
+    """
+    for attempt in range(watson.MAX_ATTEMPTS):
+        try:
+            text = watson.chat(prompt if attempt == 0 else prompt + JSON_RETRY_HINT, context=context).get("text", "")
+        except watson.WatsonError as exc:
+            raise HTTPException(503, str(exc)) from None
+        try:
+            return parse(text)
+        except (ValueError, TypeError, KeyError, AttributeError, ValidationError):
+            continue
+    raise HTTPException(502, error_message)
+
+
 def _decision_context_hash(ws: dict[str, Any]) -> str:
     """Identifica os dados decisórios, ignorando datas geradas novamente a cada leitura."""
     def stable(value: Any) -> Any:
@@ -447,21 +472,20 @@ def suggest_weights(account_id: str) -> dict[str, Any]:
         "Inclua exatamente os cinco sinais, cada peso entre 5 e 60, e justifique a sugestão em um parágrafo. "
         "Dados: " + json.dumps({"account_id": aid, "score": risk["score"], "signals": risk["signals"], "current_weights": current}, ensure_ascii=False)
     )
-    try:
-        text = watson.chat(prompt, context={"selected_account": aid}).get("text", "")
-    except watson.WatsonError as exc:
-        raise HTTPException(503, str(exc)) from None
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip(), flags=re.IGNORECASE)
-    try:
-        result = json.loads(text)
+    def parse(text: str) -> tuple[dict[str, Any], str]:
+        result = json.loads(_strip_json_fence(text))
         weights = result["weights"]
         explanation = result["explanation"]
         if not isinstance(weights, dict) or set(weights) != set(current) or not isinstance(explanation, str) or not explanation.strip():
             raise ValueError()
         if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 5 <= v <= 60 for v in weights.values()):
             raise ValueError()
-    except (ValueError, TypeError, KeyError):
-        raise HTTPException(502, "O SafeOne AI não retornou uma sugestão válida de pesos. Tente novamente.") from None
+        return weights, explanation
+
+    weights, explanation = _ask_watson_json(
+        prompt, parse, {"selected_account": aid},
+        "O SafeOne AI não retornou uma sugestão válida de pesos. Tente novamente.",
+    )
     suggestion = {"before": current, "weights": weights, "explanation": explanation.strip()[:2000]}
     _save_case(aid, {**slot, "weight_suggestion": suggestion})
     return suggestion
@@ -831,11 +855,8 @@ def watson_ledger_filter(body: LedgerFilterRequest) -> dict[str, Any]:
         'não suportado, retorne criteria null e explique em explanation. '
         f"Conta aberta: {account_id}. Pedido: {body.message}"
     )
-    try:
-        result = watson.chat(prompt, context={"selected_account": account_id})
-        raw = result["text"].strip()
-        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
-        parsed = json.loads(raw)
+    def parse(text: str) -> dict[str, Any]:
+        parsed = json.loads(_strip_json_fence(text))
         if not isinstance(parsed, dict) or not isinstance(parsed.get("explanation"), str):
             raise ValueError("Resposta inválida")
         criteria = parsed.get("criteria")
@@ -867,10 +888,11 @@ def watson_ledger_filter(body: LedgerFilterRequest) -> dict[str, Any]:
         if not validated or ("min_amount" in validated and "max_amount" in validated and validated["min_amount"] > validated["max_amount"]):
             raise ValueError("Filtro inválido")
         return {"criteria": validated, "explanation": parsed["explanation"][:500]}
-    except watson.WatsonError as exc:
-        raise HTTPException(503, str(exc)) from None
-    except (ValueError, KeyError, TypeError, ValidationError):
-        raise HTTPException(502, "O SafeOne AI não retornou um filtro válido. Tente reformular o pedido.") from None
+
+    return _ask_watson_json(
+        prompt, parse, {"selected_account": account_id},
+        "O SafeOne AI não retornou um filtro válido. Tente reformular o pedido.",
+    )
 
 
 @app.get("/api/watson/status")
@@ -910,21 +932,19 @@ def navigate_from_chat(body: CaseNavigationRequest) -> dict[str, Any]:
         'Responda somente JSON: {"account_ids":["ACC-000000"],"message":"explicação breve"}. '
         + json.dumps({"pedido": message, "casos": cases}, ensure_ascii=False, default=str)
     )
-    try:
-        raw = watson.chat(prompt).get("text", "").strip()
-    except watson.WatsonError as exc:
-        raise HTTPException(503, str(exc)) from None
-    try:
-        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
-        result = json.loads(raw)
+    available = {case["account_id"]: case for case in cases}
+
+    def parse(text: str) -> tuple[list[str], str]:
+        result = json.loads(_strip_json_fence(text))
         ids, explanation = result["account_ids"], result["message"]
-        available = {case["account_id"]: case for case in cases}
         if (not isinstance(ids, list) or not isinstance(explanation, str) or not explanation.strip()
                 or any(not isinstance(item, str) or item not in available for item in ids)):
             raise ValueError()
-        ids = list(dict.fromkeys(ids))
-    except (ValueError, TypeError, KeyError, AttributeError):
-        raise HTTPException(502, "Não consegui identificar o caso com segurança. Tente descrever novamente.") from None
+        return list(dict.fromkeys(ids)), explanation
+
+    ids, explanation = _ask_watson_json(
+        prompt, parse, None, "Não consegui identificar o caso com segurança. Tente descrever novamente.",
+    )
     options = [{"account_id": aid, "holder": available[aid]["holder"], "score": available[aid]["score"]} for aid in ids]
     return {"account_id": ids[0] if len(ids) == 1 else None, "options": options if len(ids) > 1 else [], "message": explanation.strip()[:500]}
 
@@ -939,7 +959,10 @@ def watson_chat(body: WatsonChatRequest) -> dict[str, Any]:
         ref = context.get("selected_account") or context.get("focus_account")
         message = f"{message}\n\n(Conta aberta no grafo do analista: {ref})"
     try:
-        return watson.chat(message, body.thread_id, context or None)
+        result = watson.chat(message, body.thread_id, context or None)
+        if not result["text"].strip():
+            result["text"] = "O SafeOne AI não conseguiu responder agora. Tente reformular a pergunta."
+        return result
     except watson.WatsonError as exc:
         raise HTTPException(503, str(exc)) from None
 

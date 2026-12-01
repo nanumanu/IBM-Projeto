@@ -67,25 +67,42 @@
   // ------------------------------------------------------------------ Mensagens
   // Markdown simples da resposta do agente: negrito, código, listas e tabelas.
   function renderMarkdown(text) {
-    const lines = esc(text).replace(/[█▓▒░▉▊▋▌▍▎▏■□]+/g, "").split(/\r?\n/);
+    // Barras de texto (`██████░░░░`) viram um marcador ⟦cheios/total⟧, desenhado depois como medidor
+    const lines = esc(text)
+      .replace(/`?([█▓▒░▉▊▋▌▍▎▏■□]+)`?/g, (_m, bars) => `⟦${(bars.match(/[█■▉▊▋▌▍▎▏▓]/g) || []).length}/${bars.length}⟧`)
+      .split(/\r?\n/);
     const out = [];
     let table = [];
     const inline = (s) =>
       s
         .replace(/&lt;br\s*\/?&gt;/gi, "<br>")
         .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+        .replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>")
         .replace(/`([^`]+)`/g, "<code>$1</code>")
+        // O modelo às vezes separa milhar com espaço estreito (U+202F) em vez de ponto
+        .replace(/R\$[\s  ]?-?\d{1,3}(?:[.  ]\d{3})*(?:,\d{2})?/g, (v) => `<span class="watson-money">${v}</span>`)
+        .replace(/⟦(\d+)\/(\d+)⟧/g, (_m, full, total) => {
+          const pct = Math.round((100 * Number(full)) / Math.max(1, Number(total)));
+          return `<span class="watson-meter" role="img" aria-label="${full} de ${total}" title="${full} de ${total}"><span style="width:${pct}%"></span></span>`;
+        })
         .replace(ACC_RE, (id) => `<button type="button" class="watson-acc" data-watson-acc="${id}">${id}</button>`);
+    // "Entrada: R$ 1.000 recebidos..." → rótulo em destaque; não mexe em horários nem em linhas já em negrito
+    const labeled = (s) => {
+      const m = s.match(/^([A-ZÀ-Ú][^:|*]{1,52}?[^\d\s:]):\s+(\S.*)$/);
+      return m && !/https?$/i.test(m[1]) ? `<span class="watson-label">${inline(m[1])}:</span> ${inline(m[2])}` : inline(s);
+    };
+    // "A1 bloquear conta..." no início de um item → código da ação em destaque
+    const actionChip = (s) => s.replace(/^(A\d{1,2})(?=\s)/, '<span class="watson-chip">$1</span>');
     const flushTable = () => {
       if (!table.length) return;
       const rows = table;
       const cells = (row) => row.replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim());
       const headings = cells(rows[0]).map((heading) => heading.replace(/\*\*/g, "").toLocaleLowerCase("pt-BR"));
-      if (headings.length === 3 && headings[0] === "sinal" && headings[1] === "intensidade" && headings[2] === "evidência") {
+      if (headings.length === 3 && headings[0] === "sinal" && ["intensidade", "força", "forca"].includes(headings[1]) && headings[2] === "evidência") {
         const signals = rows.slice(1).map(cells);
         if (signals.length && signals.every((signal) => signal.length === 3)) {
           out.push(`<div class="watson-signals">${signals.map(([name, strength, evidence]) => {
-            const value = strength.replace(/[█▓▒░▉▊▋▌▍▎▏■□]+/g, "").trim();
+            const value = strength.trim();
             return `<div class="watson-signal"><div class="watson-signal-head"><strong>${inline(name)}</strong>${value ? `<span class="watson-signal-strength">${inline(value)}</span>` : ""}</div><p>${inline(evidence)}</p></div>`;
           }).join("")}</div>`);
           table = [];
@@ -95,7 +112,7 @@
       out.push(
         `<div class="watson-table-wrap"><table class="watson-table">${rows
           .map((r, i) => {
-            const cells = r.replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
+            const cells = r.replace(/^\||\|$/g, "").split("|").map((c) => (/^A\d{1,2}$/.test(c.trim()) ? `<span class="watson-chip">${c.trim()}</span>` : inline(c.trim())));
             const tag = i === 0 ? "th" : "td";
             return `<tr>${cells.map((c) => `<${tag}>${c}</${tag}>`).join("")}</tr>`;
           })
@@ -114,9 +131,15 @@
         if (!out.length || !out[out.length - 1].includes(value.replace(/%$/, ""))) out.push(`<p>${inline(value)}</p>`);
         continue;
       }
-      if (/^\s*#{1,6}\s/.test(line)) out.push(`<p class="watson-h">${inline(line.replace(/^\s*#{1,6}\s/, ""))}</p>`);
-      else if (/^\s*[-*•]\s/.test(line)) out.push(`<p class="watson-li">${inline(line.replace(/^\s*[-*•]\s/, ""))}</p>`);
-      else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+      const nested = /^\s{2,}/.test(line) ? " watson-li-nested" : "";
+      const numbered = line.match(/^\s*(\d{1,2})[.)]\s+(.*)$/);
+      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) out.push('<hr class="watson-hr">');
+      else if (/^\s*\*\*[^*]+\*\*:?\s*$/.test(line)) out.push(`<p class="watson-h">${inline(line.trim().replace(/\*\*/g, ""))}</p>`);
+      else if (/^\s*#{1,6}\s/.test(line)) out.push(`<p class="watson-h">${inline(line.replace(/^\s*#{1,6}\s/, "").replace(/\*\*/g, ""))}</p>`);
+      else if (/^\s*[-*•]\s/.test(line)) out.push(`<p class="watson-li${nested}">${actionChip(labeled(line.replace(/^\s*[-*•]\s/, "")))}</p>`);
+      else if (numbered) out.push(`<p class="watson-li watson-li-num${nested}" data-n="${numbered[1]}.">${labeled(numbered[2])}</p>`);
+      else if (/^[^|]{3,120}:\s*$/.test(line.trim()) && !/^\*\*.*\*\*:?$/.test(line.trim())) out.push(`<p class="watson-h">${inline(line.trim())}</p>`);
+      else if (line.trim()) out.push(`<p>${labeled(line.trim())}</p>`);
     }
     flushTable();
     return out.join("");
