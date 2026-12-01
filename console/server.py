@@ -879,6 +879,56 @@ def watson_status() -> dict[str, Any]:
     return watson.status()
 
 
+class CaseNavigationRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+
+
+@app.post("/api/watson/navigate")
+def navigate_from_chat(body: CaseNavigationRequest) -> dict[str, Any]:
+    """Resolve pedidos de navegação usando apenas contas e casos disponíveis no console."""
+    message = body.message.strip()
+    if not message:
+        raise HTTPException(422, "Informe qual caso ou conta deseja abrir.")
+    explicit = re.findall(r"\b(ACC|CASO)-(\d{3,6})\b", message.upper())
+    if len({number for _, number in explicit}) == 1:
+        aid = f"ACC-{explicit[0][1]}"
+        if aid not in _world()["accounts"]:
+            return {"account_id": None, "options": [], "message": f"Não encontrei a conta {aid}."}
+        if any(kind == "CASO" for kind, _ in explicit) and aid not in {case["account_id"] for case in get_overview()["cases"]}:
+            return {"account_id": None, "options": [], "message": f"Não encontrei um caso para a conta {aid}."}
+        return {"account_id": aid, "options": [], "message": f"Abrindo o grafo da conta {aid}."}
+    cases = get_overview()["cases"]
+    if not cases:
+        return {"account_id": None, "options": [], "message": "Não há casos disponíveis na fila."}
+    prompt = (
+        "Selecione os casos da lista que correspondem ao pedido de navegação. "
+        "Use somente os dados fornecidos; não chame ferramentas e não registre decisões. "
+        "Caso mais grave significa maior score. Respeite todos os critérios mencionados. "
+        "Se houver mais de uma correspondência, retorne todas; se nenhuma corresponder, "
+        "retorne lista vazia. Se o pedido for ambíguo ou não puder ser verificado com os dados, "
+        "retorne lista vazia e peça esclarecimento. Nunca invente contas ou fatos. "
+        'Responda somente JSON: {"account_ids":["ACC-000000"],"message":"explicação breve"}. '
+        + json.dumps({"pedido": message, "casos": cases}, ensure_ascii=False, default=str)
+    )
+    try:
+        raw = watson.chat(prompt).get("text", "").strip()
+    except watson.WatsonError as exc:
+        raise HTTPException(503, str(exc)) from None
+    try:
+        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
+        result = json.loads(raw)
+        ids, explanation = result["account_ids"], result["message"]
+        available = {case["account_id"]: case for case in cases}
+        if (not isinstance(ids, list) or not isinstance(explanation, str) or not explanation.strip()
+                or any(not isinstance(item, str) or item not in available for item in ids)):
+            raise ValueError()
+        ids = list(dict.fromkeys(ids))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise HTTPException(502, "Não consegui identificar o caso com segurança. Tente descrever novamente.") from None
+    options = [{"account_id": aid, "holder": available[aid]["holder"], "score": available[aid]["score"]} for aid in ids]
+    return {"account_id": ids[0] if len(ids) == 1 else None, "options": options if len(ids) > 1 else [], "message": explanation.strip()[:500]}
+
+
 @app.post("/api/watson/chat")
 def watson_chat(body: WatsonChatRequest) -> dict[str, Any]:
     """Envia a pergunta do analista ao agente SafeOne, com a conta aberta no grafo como contexto."""

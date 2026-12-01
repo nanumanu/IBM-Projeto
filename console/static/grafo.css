@@ -202,7 +202,7 @@
 .graph-header-actions { display: flex; align-items: center; gap: 8px; }
 .watson-panel {
   position: fixed; right: 14px; bottom: 14px; z-index: 100;
-  width: min(400px, calc(100vw - 28px)); height: min(560px, calc(100vh - 28px));
+  width: min(400px, calc(100vw - 28px)); height: min(640px, calc(100vh - 28px));
   display: flex; flex-direction: column;
   background: var(--bg-surface); color: var(--text-primary);
   border: 1px solid var(--border-subtle); border-radius: 12px;
@@ -232,6 +232,13 @@
 .watson-h { font-weight: 600; margin-top: 4px !important; }
 .watson-li { padding-left: 12px; position: relative; }
 .watson-li::before { content: "•"; position: absolute; left: 2px; color: var(--text-muted); }
+.watson-signals { display: grid; gap: 7px; margin: 9px 0; }
+.watson-signal { padding: 9px 10px; border: 1px solid var(--border-subtle); border-radius: 7px; background: var(--bg-surface); }
+.watson-signal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.watson-signal-head strong { font-size: 13px; line-height: 1.35; }
+.watson-signal-strength { flex-shrink: 0; padding: 1px 7px; border-radius: 999px; background: var(--blue-100); color: var(--blue-600); font-size: 11px; font-weight: 600; }
+.watson-signal p { margin: 5px 0 0; color: var(--text-secondary); font-size: 12.5px; line-height: 1.45; }
+.watson-table-wrap { max-width: 100%; overflow-x: auto; }
 .watson-table { border-collapse: collapse; width: 100%; margin: 4px 0 6px; font-size: 12.5px; }
 .watson-table th, .watson-table td { border: 1px solid var(--border-subtle); padding: 3px 5px; text-align: left; vertical-align: top; }
 .watson-table th { background: var(--bg-surface); }

@@ -10,6 +10,39 @@ from console.server import app, LedgerFilterRequest, watson_ledger_filter, sugge
 from fastapi import HTTPException
 
 
+class CaseNavigationTest(unittest.TestCase):
+    def setUp(self):
+        from console import server
+        self.server = server
+        self.cases = [
+            {"account_id": "ACC-900001", "holder": "Renan Moura", "score": 100},
+            {"account_id": "ACC-900020", "holder": "Mariana Kehl", "score": 65},
+        ]
+
+    def test_conta_explicita_so_abre_se_existir(self):
+        with mock.patch.object(self.server, "_world", return_value={"accounts": {"ACC-900001": {}}}):
+            found = self.server.navigate_from_chat(self.server.CaseNavigationRequest(message="abra ACC-900001"))
+            missing = self.server.navigate_from_chat(self.server.CaseNavigationRequest(message="abra ACC-999999"))
+        self.assertEqual(found["account_id"], "ACC-900001")
+        self.assertIsNone(missing["account_id"])
+
+    def test_selecao_por_descricao_usa_casos_reais_da_fila(self):
+        with mock.patch.object(self.server, "get_overview", return_value={"cases": self.cases}), mock.patch.object(watson, "chat", return_value={"text": '{"account_ids":["ACC-900001"],"message":"Caso de maior score."}'}) as chat:
+            result = self.server.navigate_from_chat(self.server.CaseNavigationRequest(message="abra o caso mais grave"))
+        self.assertEqual(result["account_id"], "ACC-900001")
+        self.assertIn("Mariana Kehl", chat.call_args.args[0])
+
+    def test_ambiguo_oferece_escolha_e_id_inventado_e_rejeitado(self):
+        with mock.patch.object(self.server, "get_overview", return_value={"cases": self.cases}), mock.patch.object(watson, "chat", return_value={"text": '{"account_ids":["ACC-900001","ACC-900020"],"message":"Qual dos casos?"}'}):
+            result = self.server.navigate_from_chat(self.server.CaseNavigationRequest(message="abra um caso"))
+        self.assertIsNone(result["account_id"])
+        self.assertEqual(len(result["options"]), 2)
+        with mock.patch.object(self.server, "get_overview", return_value={"cases": self.cases}), mock.patch.object(watson, "chat", return_value={"text": '{"account_ids":["ACC-999999"],"message":"Encontrei."}'}):
+            with self.assertRaises(HTTPException) as error:
+                self.server.navigate_from_chat(self.server.CaseNavigationRequest(message="abra o mais grave"))
+        self.assertEqual(error.exception.status_code, 502)
+
+
 class ExtractTextTest(unittest.TestCase):
     def test_conteudo_em_string(self):
         body = {"choices": [{"message": {"role": "assistant", "content": "Rastro da ACC-900001"}}]}

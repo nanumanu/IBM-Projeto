@@ -67,7 +67,7 @@
   // ------------------------------------------------------------------ Mensagens
   // Markdown simples da resposta do agente: negrito, código, listas e tabelas.
   function renderMarkdown(text) {
-    const lines = esc(text).split(/\r?\n/);
+    const lines = esc(text).replace(/[█▓▒░▉▊▋▌▍▎▏■□]+/g, "").split(/\r?\n/);
     const out = [];
     let table = [];
     const inline = (s) =>
@@ -79,14 +79,27 @@
     const flushTable = () => {
       if (!table.length) return;
       const rows = table;
+      const cells = (row) => row.replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim());
+      const headings = cells(rows[0]).map((heading) => heading.replace(/\*\*/g, "").toLocaleLowerCase("pt-BR"));
+      if (headings.length === 3 && headings[0] === "sinal" && headings[1] === "intensidade" && headings[2] === "evidência") {
+        const signals = rows.slice(1).map(cells);
+        if (signals.length && signals.every((signal) => signal.length === 3)) {
+          out.push(`<div class="watson-signals">${signals.map(([name, strength, evidence]) => {
+            const value = strength.replace(/[█▓▒░▉▊▋▌▍▎▏■□]+/g, "").trim();
+            return `<div class="watson-signal"><div class="watson-signal-head"><strong>${inline(name)}</strong>${value ? `<span class="watson-signal-strength">${inline(value)}</span>` : ""}</div><p>${inline(evidence)}</p></div>`;
+          }).join("")}</div>`);
+          table = [];
+          return;
+        }
+      }
       out.push(
-        `<table class="watson-table">${rows
+        `<div class="watson-table-wrap"><table class="watson-table">${rows
           .map((r, i) => {
             const cells = r.replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
             const tag = i === 0 ? "th" : "td";
             return `<tr>${cells.map((c) => `<${tag}>${c}</${tag}>`).join("")}</tr>`;
           })
-          .join("")}</table>`
+          .join("")}</table></div>`
       );
       table = [];
     };
@@ -96,6 +109,11 @@
         continue;
       }
       flushTable();
+      if (/^\s*\d+(?:[.,]\d+)?%?\s*$/.test(line)) {
+        const value = line.trim();
+        if (!out.length || !out[out.length - 1].includes(value.replace(/%$/, ""))) out.push(`<p>${inline(value)}</p>`);
+        continue;
+      }
       if (/^\s*#{1,6}\s/.test(line)) out.push(`<p class="watson-h">${inline(line.replace(/^\s*#{1,6}\s/, ""))}</p>`);
       else if (/^\s*[-*•]\s/.test(line)) out.push(`<p class="watson-li">${inline(line.replace(/^\s*[-*•]\s/, ""))}</p>`);
       else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
@@ -128,13 +146,24 @@
     const pending = addMessage("agent", `<span class="watson-typing">SafeOne AI está analisando ${aiLoadingDots}</span>`);
     setBusy(true);
 
-    // Se a pergunta cita uma conta que não está no grafo, abre essa conta primeiro
-    const asked = message.match(ACC_RE) || [];
-    if (asked[0] && grafo() && asked[0] !== grafo().current() && !grafo().hasNode(asked[0])) {
-      grafo().open(asked[0]);
-    }
-
     try {
+      const navigation = /\b(?:abrir|abra|abre|acesse|acessar|acessa|ir|vou|vamos|vá|vai|levar|leve|leva|levar-me|mostre|mostrar|mostra|encontre|encontrar|encontra|localize|localizar|localiza|encontrar-me)\b/i.test(message)
+        && /\b(?:caso|conta|grafo|acc-\d|caso-\d)/i.test(message);
+      if (navigation) {
+        const response = await fetch("/api/watson/navigate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message }) });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.detail || `Erro ${response.status}`);
+        if (result.account_id) {
+          await grafo().open(result.account_id);
+          pending.innerHTML = renderMarkdown(`Abrindo o grafo da conta ${result.account_id}.`);
+        } else {
+          pending.innerHTML = renderMarkdown(result.message || "Não encontrei um caso correspondente.");
+          if (result.options?.length) {
+            pending.insertAdjacentHTML("beforeend", `<p class="watson-note">Escolha um caso: ${result.options.map((option) => `<button type="button" class="watson-acc" data-watson-open="${esc(option.account_id)}">${esc(option.account_id)} · ${esc(option.holder)} · score ${NUM.format(option.score)}</button>`).join(" ")}</p>`);
+          }
+        }
+        return result;
+      }
       const res = await fetch("/api/watson/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -269,6 +298,8 @@
   });
 
   panel.addEventListener("click", (ev) => {
+    const openCase = ev.target.closest("[data-watson-open]");
+    if (openCase) { grafo()?.open(openCase.dataset.watsonOpen); return; }
     const quick = ev.target.closest("[data-watson-quick]");
     if (quick) {
       const id = targetAccount();
