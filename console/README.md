@@ -17,6 +17,12 @@ uvicorn console.server:app --reload --port 8090
 
 Acesse `http://localhost:8090` (ou navegue direto para uma conta via hash, ex.: `http://localhost:8090/#ACC-900001`).
 
+As decisões simuladas, os relatórios, os avisos, os feedbacks e os pesos aplicados no console são gravados no banco configurado por `DATABASE_URL` (por padrão, `safeone.db`). Os pesos aplicados afetam os cálculos locais do console; não alteram os pesos das ferramentas publicadas no Orchestrate. Os dados sintéticos das contas e transações continuam sendo recriados pelo motor da demonstração. O reset do console apaga os registros salvos e restaura os pesos iniciais.
+
+Após uma decisão, o Watson avalia os sinais do caso e os demais casos com dados registrados e sugere pesos que são aplicados automaticamente na demonstração. A alteração e sua justificativa ficam salvas; o analista pode registrar uma queixa para revisão, sem reversão automática. Aprovar ou rejeitar medidas não comprova o resultado final do caso. Se a avaliação falhar, os pesos anteriores são mantidos e é possível tentar novamente.
+
+A avaliação também recebe 20 casos fictícios encerrados em `console/weight_examples.py`, com data, sinais, resultado e parecer simulados. Eles ajudam a demonstrar padrões distintos, mas não constituem histórico real nem validam a qualidade dos pesos.
+
 ## Executar testes
 
 ```bash

@@ -101,7 +101,7 @@
           const isCur = c.account_id === state.current;
           const stText =
             c.decision_status === "aprovado"
-              ? `✓ Aprovado (${esc(c.decided_by)})`
+              ? "✓ Aprovado"
               : c.decision_status === "rejeitado"
               ? `✕ Rejeitado (${esc(c.decided_by)})`
               : "● Aguardando decisão";
@@ -120,7 +120,7 @@
             </div>
             <div class="qcase-status">
               <span>${esc(c.typology.label)}</span>
-              <strong>${stText}</strong>
+              <strong class="${c.decision_status === "aprovado" ? "qcase-approved" : ""}">${stText}</strong>
             </div>
           </button>`;
         })
@@ -233,6 +233,7 @@
       const ws = await api(`/api/accounts/${encodeURIComponent(id)}/workspace`);
       if (request !== state.request) return;
       state.ws = ws; state.current = id; state.selected = null; state.graphFilter = null;
+      document.dispatchEvent(new Event("safeone:account-change"));
       if (fitGraph) state.view = null;
       state.workspaces[id] = ws; state.recentVisited = [id, ...state.recentVisited.filter((x) => x !== id)];
       history.replaceState(null, "", `#${encodeURIComponent(id)}`);
@@ -265,6 +266,7 @@
   const selectionRevisions = new Map();
   const decisionReportsPending = new Set();
   const decisionGeneratedReports = new Map();
+  const weightPollTimers = new Map();
   let decisionSubtab = "actions";
   let activeSignal = null;
   const inspector = $("#context-inspector");
@@ -337,6 +339,7 @@
     inspected = null;
     timelineSelected = null;
     state.selected = id; state.graphFilter = null; activeSignal = null; contextMode = null;
+    document.dispatchEvent(new Event("safeone:account-change"));
     const layout = $(".graph-layout");
     const openingInspector = inspector.hidden || layout.classList.contains("context-rail-closed");
     if (inspector.hidden) {
@@ -405,8 +408,8 @@
   state.selectedActionsByAcc = {};
   state.draftNotesByAcc = {};
   const analystStore = {
-    get: () => { try { return localStorage.getItem("safeone.analyst_name") || ""; } catch (_) { return ""; } },
-    set: (value) => { try { localStorage.setItem("safeone.analyst_name", value); } catch (_) {} },
+    get: () => "Pedro Ammes",
+    set: () => {},
   };
   const fmtTime = (value) => value ? new Date(value).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—";
   function renderCascadeMap(ws) {
@@ -529,8 +532,7 @@
           <div class="decision-report-count">Ações selecionadas: <strong>${selSet.size}/${desk.proposed_actions.length}</strong></div>
           <div class="decision-form-grid">
             <div class="field-group">
-              <label for="analyst-name-input">Analista Responsável *</label>
-              <input id="analyst-name-input" class="input-text" placeholder="Ex.: Ana Paula · Perícia PLD" maxlength="80" value="${esc(analystStore.get())}">
+              <span>Analista responsável: <strong>${esc(analystStore.get())}</strong></span>
             </div>
             <div class="field-group">
               <div class="decision-report-label">
@@ -556,6 +558,25 @@
       const ok = savedDecision.status === "aprovado";
       const notices = desk.notifications;
       const feedback = desk.feedback;
+      const weightUpdate = desk.weight_update;
+      const weightComplaints = desk.weight_complaints || [];
+      if (weightUpdate?.status === "pending" && !weightPollTimers.has(ws.account_id)) {
+        const id = ws.account_id;
+        weightPollTimers.set(id, setTimeout(async () => {
+          weightPollTimers.delete(id);
+          if (inspected?.account_id !== id || contextTab !== "decisao") return;
+          try {
+            await refreshDecisionAccount(id);
+            if (state.current) {
+              state.ws = await api(`/api/accounts/${encodeURIComponent(state.current)}/workspace`);
+              state.workspaces[state.current] = state.ws;
+              const score = state.ws.calculated_metrics.score;
+              $("#graph-score").innerHTML = `<span class="score-pill ${scoreTone(score)}">Score ${number(score)}</span>`;
+              renderGraph();
+            }
+          } catch (err) { decisionMessage(err.message, true); }
+        }, 3000));
+      }
       bodyHtml = `
         <div class="decision-body">
           <div class="post-decision-banner ${ok ? "approved" : "rejected"}">
@@ -572,13 +593,13 @@
             </div>
             <div style="display:flex;gap:7px;flex-wrap:wrap">
               ${ok && !notices ? `<button type="button" class="btn btn-primary" id="btn-trigger-notices">✉ Redigir Avisos (Titular e Vítimas)</button>` : ""}
-              ${!feedback ? `
-                <button type="button" class="btn btn-secondary" data-submit-feedback="fraud">Confirmar Fraude (+10% pesos)</button>
-                <button type="button" class="btn btn-secondary" data-submit-feedback="legit">Registrar Falso Positivo (-10% pesos)</button>
-              ` : ""}
+              ${weightUpdate?.status === "applied" ? `<button type="button" class="btn btn-secondary" data-weight-complaint-toggle>Contestar alteração de pesos</button>` : ""}
             </div>
           </div>
 
+          ${weightUpdate?.status === "pending" ? `<div class="risk-ai-result">SafeOne AI está avaliando os pesos automaticamente…</div>` : ""}
+          ${weightUpdate?.status === "failed" ? `<div class="risk-ai-result">Não foi possível atualizar os pesos automaticamente. Os pesos anteriores foram mantidos. <button type="button" class="btn btn-secondary" data-weight-retry>Tentar novamente</button></div>` : ""}
+          ${weightUpdate?.status === "applied" ? `<div class="risk-ai-result"><strong>Pesos atualizados automaticamente</strong><p>${weightUpdate.case_count + (weightUpdate.reference_count || 0)} casos considerados.</p><p>${esc(weightUpdate.explanation)}</p>${Object.entries(weightUpdate.weights).map(([key, value]) => `<div>${esc(state.overview?.weights?.find((w) => w.signal === key)?.label || key)}: ${NUM.format(weightUpdate.before[key])} → <strong>${NUM.format(value)}</strong></div>`).join("")}<form data-weight-complaint-form hidden><label>Explique sua queixa<textarea class="input-text" name="message" maxlength="2000" required rows="3"></textarea></label><button class="btn btn-primary" type="submit">Registrar queixa</button></form>${weightComplaints.length ? `<p>${weightComplaints.length} ${weightComplaints.length === 1 ? "queixa registrada" : "queixas registradas"} para revisão.</p>` : ""}</div>` : ""}
           ${notices ? `
             <div>
               <div style="display:flex;justify-content:space-between;align-items:center">
@@ -596,7 +617,7 @@
                 .join("")}
             </div>` : ""}
 
-          ${feedback ? `
+          ${feedback && !weightUpdate ? `
             <div class="notice-card" style="background:var(--bg-calc);border-color:var(--border-calc)">
               <div style="font-weight:700">Ciclo de Aprendizado Supervisionado Concluído (${feedback.label === "fraude" ? "Fraude Confirmada" : "Falso Positivo Legítimo"})</div>
               <div class="small" style="margin-top:3px">
@@ -876,9 +897,7 @@
   }
   function saveDecisionDraft() {
     if (!inspected) return;
-    const name = $("#analyst-name-input");
     const note = $("#analyst-note-input");
-    if (name) analystStore.set(name.value);
     if (note) state.draftNotesByAcc[inspected.account_id] = editorToMarkdown(note);
   }
   async function refreshDecisionAccount(id) {
@@ -900,20 +919,19 @@
   function prepareDecision(approve) {
     if (!inspected) return;
     saveDecisionDraft();
-    const name = $("#analyst-name-input")?.value.trim() || "";
-    if (!name) { decisionMessage("Informe o nome do analista responsável.", true); $("#analyst-name-input")?.focus(); return; }
+    const name = analystStore.get();
     const selected = state.selectedActionsByAcc[inspected.account_id];
     if (approve && !selected?.size) { decisionMessage("Selecione ao menos uma ação.", true); return; }
     const chosen = inspected.decision_desk.proposed_actions.filter((a) => selected?.has(a.action_id));
     const review = $("#decision-review");
-    review.innerHTML = `<strong>${approve ? "Confirmar aprovação da simulação" : "Confirmar rejeição do caso"}</strong><p>Analista: ${esc(name)} · Conta: ${esc(inspected.account_id)}</p>${approve ? `<ul>${chosen.map((a) => `<li>${esc(a.action_id)} — ${esc(a.label)}</li>`).join("")}</ul>` : "<p>As ações propostas serão descartadas.</p>"}<div class="decision-review-buttons"><button type="button" class="btn btn-secondary" data-decision-cancel>Cancelar</button><button type="button" class="btn ${approve ? "btn-primary" : "btn-danger"}" data-decision-confirm="${approve ? "approve" : "reject"}">Confirmar ${approve ? "aprovação" : "rejeição"}</button></div>`;
+    review.innerHTML = `<strong>${approve ? "Confirmar aprovação da simulação" : "Confirmar rejeição do caso"}</strong><p>Analista: ${esc(name)} · Conta: ${esc(inspected.account_id)}</p>${approve ? `<ul>${chosen.map((a) => `<li>${esc(a.action_id)} — ${esc(a.label)}</li>`).join("")}</ul>` : "<p>As ações propostas serão descartadas e o caso será registrado como falso positivo.</p>"}<div class="decision-review-buttons"><button type="button" class="btn btn-secondary" data-decision-cancel>Cancelar</button><button type="button" class="btn ${approve ? "btn-primary" : "btn-danger"}" data-decision-confirm="${approve ? "approve" : "reject"}">Confirmar ${approve ? "aprovação" : "rejeição"}</button></div>`;
     review.hidden = false;
     review.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
   async function executeDecision(approve, button) {
     if (!inspected) return;
     const id = inspected.account_id;
-    const analyst = $("#analyst-name-input")?.value.trim() || "";
+    const analyst = analystStore.get();
     const note = state.draftNotesByAcc[id] || "";
     const selected = state.selectedActionsByAcc[id] || new Set();
     if (!analyst || (approve && !selected.size)) { decisionMessage("Informe o analista e selecione as ações necessárias.", true); return; }
@@ -966,7 +984,21 @@
   $("#context-body").addEventListener("input", (event) => {
     if (event.target.id === "ledger-watson-input") ledgerWatsonMessage = event.target.value;
     if (event.target.id === "analyst-note-input") resizeDecisionNote();
-    if (event.target.id === "analyst-name-input" || event.target.id === "analyst-note-input") saveDecisionDraft();
+    if (event.target.id === "analyst-note-input") saveDecisionDraft();
+  });
+  $("#context-body").addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-weight-complaint-form]");
+    if (!form || !inspected) return;
+    event.preventDefault();
+    const id = inspected.account_id, button = form.querySelector('button[type="submit"]');
+    const message = form.elements.message.value.trim();
+    if (!message) return;
+    button.disabled = true;
+    try {
+      await api(`/api/accounts/${encodeURIComponent(id)}/weights/complaint`, { method: "POST", body: JSON.stringify({ message }) });
+      await refreshDecisionAccount(id);
+      decisionMessage("Queixa registrada para revisão.");
+    } catch (err) { decisionMessage(err.message, true); button.disabled = false; }
   });
   $("#context-body").addEventListener("change", (event) => {
     const checkbox = event.target.closest("[data-toggle-action]");
@@ -1037,6 +1069,9 @@
         const report = cleanDecisionText(String(data.report).replace(/[█▓▒░▉▊▋▌▍▎▏■□]{2,}/g, ""));
         const reportElement = document.createElement("div");
         reportElement.innerHTML = renderReportMarkdown(report);
+        const analystLine = document.createElement("p");
+        analystLine.textContent = `Analista responsável: ${analystStore.get().trim()}`;
+        reportElement.prepend(analystLine);
         const formattedReport = editorToMarkdown(reportElement);
         state.draftNotesByAcc[accountId] = formattedReport;
         decisionGeneratedReports.set(accountId, formattedReport);
@@ -1063,6 +1098,27 @@
     if (confirm) { executeDecision(confirm.dataset.decisionConfirm === "approve", confirm); return; }
     const notices = event.target.closest("#btn-trigger-notices");
     if (notices) { runDecisionFollowup("notices", notices); return; }
+    if (event.target.closest("[data-weight-complaint-toggle]")) { const form = $("[data-weight-complaint-form]"); if (form) { form.hidden = !form.hidden; if (!form.hidden) form.elements.message.focus(); } return; }
+    const retry = event.target.closest("[data-weight-retry]");
+    if (retry && inspected) { retry.disabled = true; try { await api(`/api/accounts/${encodeURIComponent(inspected.account_id)}/weights/retry`, { method: "POST" }); await refreshDecisionAccount(inspected.account_id); } catch (err) { decisionMessage(err.message, true); retry.disabled = false; } return; }
+    const weightButton = event.target.closest("[data-weight-suggestion]");
+    if (weightButton && inspected) {
+      const id = inspected.account_id, action = weightButton.dataset.weightSuggestion;
+      weightButton.disabled = true;
+      weightButton.textContent = action === "suggest" ? "✦ Gerando sugestão…" : "Aplicando pesos…";
+      try {
+        await api(`/api/accounts/${encodeURIComponent(id)}/weights/${action}`, { method: "POST" });
+        await refreshDecisionAccount(id);
+        if (action === "apply" && state.current) {
+          state.ws = await api(`/api/accounts/${encodeURIComponent(state.current)}/workspace`);
+          state.workspaces[state.current] = state.ws;
+          const score = state.ws.calculated_metrics.score;
+          $("#graph-score").innerHTML = `<span class="score-pill ${scoreTone(score)}">Score ${number(score)}</span>`;
+          renderGraph();
+        }
+      } catch (err) { if (inspected?.account_id === id) { decisionMessage(err.message, true); weightButton.disabled = false; weightButton.textContent = action === "suggest" ? "✦ Avaliar mudanças nos pesos" : "✦ Aplicar pesos sugeridos"; } }
+      return;
+    }
     const feedback = event.target.closest("[data-submit-feedback]");
     if (feedback) { runDecisionFollowup(feedback.dataset.submitFeedback, feedback); return; }
     if (event.target.closest("#btn-copy-notices")) {
@@ -1232,6 +1288,12 @@
   canvas.addEventListener("pointercancel", endDrag);
   canvas.addEventListener("lostpointercapture", endDrag);
   canvas.addEventListener("auxclick", (event) => { if (event.button === 1) event.preventDefault(); });
+  canvas.addEventListener("contextmenu", (event) => {
+    const node = event.target.closest(".g-node[data-node-dblpivot]");
+    if (!node || !canvas.contains(node)) return;
+    event.preventDefault();
+    window.SafeOneGrafo.open(node.dataset.nodeDblpivot);
+  });
   $("#graph-canvas").addEventListener("click", (event) => {
     if (event.target.closest("[data-expand-origins]")) { $("#group-origins").checked = false; renderGraph(); return; }
     const node = event.target.closest("[data-node-select]");

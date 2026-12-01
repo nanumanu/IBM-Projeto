@@ -1083,6 +1083,9 @@ def build_workspace(world: dict, account_id: str, session_state: dict[str, Any])
             "decision": saved_case.get("decision"),
             "notifications": saved_case.get("notifications"),
             "feedback": saved_case.get("feedback"),
+            "weight_suggestion": saved_case.get("weight_suggestion"),
+            "weight_update": saved_case.get("weight_update"),
+            "weight_complaints": saved_case.get("weight_complaints", []),
         },
     }
 

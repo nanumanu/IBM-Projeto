@@ -333,7 +333,7 @@
 
       svg.push(
         `<g class="${cls}" transform="translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)})" ${dataAttr}>
-          <title>${esc(`${n.account_id} · ${n.holder} (${n.institution_name}) — ${n.role_label}.${allowPivot ? " Duplo clique para pivotar." : ""}`)}</title>
+          <title>${esc(`${n.account_id} · ${n.holder} (${n.institution_name}) — ${n.role_label}.${n.is_group ? "" : " Clique direito para abrir o grafo."}`)}</title>
           <rect class="node-card" x="0" y="0" width="${NODE_W}" height="${NODE_H}" rx="7" fill="${palette.cardBg}" stroke="${borderCol}" stroke-width="${strokeW}"/>
           <rect x="0" y="0" width="5" height="${NODE_H}" rx="2.5" fill="${accent}"/>
           <text x="12" y="19" font-family="IBM Plex Mono, monospace" font-size="12" font-weight="700" fill="${palette.textPrimary}">${esc(n.is_group ? `${n.member_count} Origens` : n.account_id)}</text>

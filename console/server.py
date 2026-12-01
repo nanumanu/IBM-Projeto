@@ -15,16 +15,20 @@ import re
 import json
 import math
 import hashlib
+import threading
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, ConfigDict
+from sqlalchemy import JSON, Column, MetaData, String, Table, delete, insert, select
 
+from app.db import engine
 from console import forensics as fx
 from console import watson
+from console.weight_examples import reference_cases
 from console.forensics import st, unwrap
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -35,10 +39,38 @@ app = FastAPI(
     version="2.0.0",
 )
 
-# Estado em memória da sessão investigativa do analista
+# As decisões do console ficam em tabela própria no banco configurado da aplicação.
+_metadata = MetaData()
+_cases_table = Table("console_cases", _metadata,
+                     Column("account_id", String(20), primary_key=True),
+                     Column("data", JSON, nullable=False))
+_settings_table = Table("console_settings", _metadata,
+                        Column("key", String(40), primary_key=True),
+                        Column("data", JSON, nullable=False))
+_default_weights = dict(st.WEIGHTS)
+_weight_lock = threading.Lock()
+_metadata.create_all(engine)
+with engine.connect() as connection:
+    _saved_cases = {row.account_id: row.data for row in connection.execute(select(_cases_table))}
+    _saved_weights = connection.execute(select(_settings_table.c.data).where(_settings_table.c.key == "weights")).scalar_one_or_none()
+    if _saved_weights:
+        st.WEIGHTS.update(_saved_weights)
+for _aid, _case in _saved_cases.items():
+    if _case.get("weight_update", {}).get("status") == "pending":
+        _case["weight_update"]["status"] = "failed"
+        with engine.begin() as _connection:
+            _connection.execute(delete(_cases_table).where(_cases_table.c.account_id == _aid))
+            _connection.execute(insert(_cases_table).values(account_id=_aid, data=_case))
 SESSION: dict[str, Any] = {
-    "cases": {},
+    "cases": _saved_cases,
 }
+
+
+def _save_case(account_id: str, data: dict[str, Any]) -> None:
+    with engine.begin() as connection:
+        connection.execute(delete(_cases_table).where(_cases_table.c.account_id == account_id))
+        connection.execute(insert(_cases_table).values(account_id=account_id, data=data))
+    SESSION["cases"][account_id] = data
 
 
 def _validate_account_id(account_id: str) -> str:
@@ -182,7 +214,7 @@ def get_account_workspace(account_id: str) -> dict[str, Any]:
 
 
 @app.post("/api/accounts/{account_id}/decision")
-def submit_decision(account_id: str, body: DecisionRequest) -> dict[str, Any]:
+def submit_decision(account_id: str, body: DecisionRequest, background_tasks: BackgroundTasks = None) -> dict[str, Any]:
     """Registra aprovação (total ou seletiva por ação) ou rejeição humana com nota técnica."""
     aid = _validate_account_id(account_id)
     analyst = body.analyst_name.strip()
@@ -245,10 +277,18 @@ def submit_decision(account_id: str, body: DecisionRequest) -> dict[str, Any]:
         "amount_requested_back": round(returned_sum, 2),
     }
 
-    case_slot = SESSION["cases"].setdefault(aid, {})
+    case_slot = dict(SESSION["cases"].get(aid, {}))
+    if not body.approved:
+        case_slot["feedback"] = _build_feedback(aid, FeedbackRequest(was_fraud=False, analyst_name=analyst))
     case_slot["decision"] = record
+    case_slot["risk_snapshot"] = st._assess(w, aid)
+    case_slot["weight_update"] = {"status": "pending", "decision_at": record["decided_at"]}
     if not body.approved:
         case_slot.pop("notifications", None)
+
+    _save_case(aid, case_slot)
+    if background_tasks is not None:
+        background_tasks.add_task(_auto_update_weights, aid, record["decided_at"])
 
     return record
 
@@ -271,7 +311,7 @@ def trigger_notifications(account_id: str) -> dict[str, Any]:
     if res.get("error"):
         raise HTTPException(409, res["error"])
 
-    SESSION["cases"].setdefault(aid, {})["notifications"] = res
+    _save_case(aid, {**SESSION["cases"].get(aid, {}), "notifications": res})
     return res
 
 
@@ -279,7 +319,99 @@ def trigger_notifications(account_id: str) -> dict[str, Any]:
 def submit_feedback(account_id: str, body: FeedbackRequest) -> dict[str, Any]:
     """Registra confirmação pericial final (fraude vs. falso positivo) e calibra os pesos."""
     aid = _validate_account_id(account_id)
-    w = _world()
+    enriched = _build_feedback(aid, body)
+    _save_case(aid, {**SESSION["cases"].get(aid, {}), "feedback": enriched})
+    return enriched
+
+
+def _auto_update_weights(aid: str, decision_at: str) -> None:
+    """Atualiza pesos com o Watson, serializando alterações e preservando a decisão se falhar."""
+    with _weight_lock:
+        slot = SESSION["cases"].get(aid, {})
+        if slot.get("decision", {}).get("decided_at") != decision_at:
+            return
+        before = dict(st.WEIGHTS)
+        history = [{"account_id": key, "decision": value.get("decision", {}).get("status"),
+                    "feedback": value.get("feedback", {}).get("label"), "risk": value.get("risk_snapshot")}
+                   for key, value in SESSION["cases"].items() if value.get("decision") and value.get("risk_snapshot")]
+        examples = reference_cases()
+        prompt = (
+            "Avalie os sinais do caso atual e dos demais casos abaixo e proponha pesos para o sistema antifraude. "
+            "Aprovação ou rejeição das ações não comprova fraude ou legitimidade: use decisões apenas como contexto. "
+            "Use somente os dados fornecidos, não chame ferramentas e não registre decisões. "
+            "Retorne apenas JSON válido no formato {\"weights\":{\"network_fan_in\":35,\"pass_through\":25,\"new_account\":15,\"disputes\":15,\"inbound_spike\":10},\"explanation\":\"justificativa curta\"}. "
+            "Compare os sinais e desfechos dos casos históricos encerrados. "
+            "Use os casos como base de análise, mesmo sem representatividade estatística, "
+            "e proponha ajustes fundamentados nas diferenças entre os padrões de fraude e de atividade legítima. "
+            "Se os dados não sustentarem uma mudança, "
+            "mantenha os pesos e explique o motivo concreto observado nos sinais. "
+            "Informe exatamente os cinco pesos entre 5 e 60. Na explicação, escreva um único parágrafo "
+            "de no máximo três frases curtas, em português simples. Resuma os principais motivos "
+            "dos aumentos e reduções com base nos padrões dos casos, agrupando sinais semelhantes "
+            "e sem repetir todos os pesos ou descrever cada sinal separadamente. "
+            "Use nomes naturais, como 'muitas instituições de origem', 'repasse rápido', 'conta recente', "
+            "'contestações' e 'entrada fora do padrão'; nunca use nomes técnicos como network_fan_in, "
+            "pass_through, new_account, disputes ou inbound_spike na explicação. "
+            "Foque a explicação nos sinais e nas mudanças; não alegue desempenho comprovado ou validação estatística. "
+            + json.dumps({"conta_atual": aid, "pesos_atuais": before, "casos": [*history, *examples]}, ensure_ascii=False)
+        )
+        try:
+            raw = watson.chat(prompt, context={"selected_account": aid}).get("text", "")
+            result = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE))
+            weights, explanation = result["weights"], result["explanation"]
+            if (not isinstance(weights, dict) or set(weights) != set(before) or not isinstance(explanation, str) or not explanation.strip()
+                or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 5 <= v <= 60 for v in weights.values())):
+                raise ValueError("Resposta inválida")
+            slot = SESSION["cases"].get(aid, {})
+            if slot.get("decision", {}).get("decided_at") != decision_at:
+                return
+            update = {"status": "applied", "before": before, "weights": weights, "explanation": explanation.strip()[:2000], "applied_at": datetime.now(timezone.utc).isoformat(), "case_count": len(history), "reference_count": len(examples)}
+            updated = {**slot, "weight_update": update}
+            with engine.begin() as connection:
+                connection.execute(delete(_settings_table).where(_settings_table.c.key == "weights"))
+                connection.execute(insert(_settings_table).values(key="weights", data=weights))
+                connection.execute(delete(_cases_table).where(_cases_table.c.account_id == aid))
+                connection.execute(insert(_cases_table).values(account_id=aid, data=updated))
+            st.WEIGHTS.update(weights)
+            SESSION["cases"][aid] = updated
+        except (watson.WatsonError, ValueError, TypeError, KeyError, AttributeError):
+            slot = SESSION["cases"].get(aid, {})
+            if slot.get("decision", {}).get("decided_at") == decision_at:
+                _save_case(aid, {**slot, "weight_update": {"status": "failed", "decision_at": decision_at}})
+
+
+class WeightComplaintRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+
+
+@app.post("/api/accounts/{account_id}/weights/retry")
+def retry_weight_update(account_id: str, background_tasks: BackgroundTasks) -> dict[str, str]:
+    aid = _validate_account_id(account_id)
+    slot = SESSION["cases"].get(aid, {})
+    if slot.get("weight_update", {}).get("status") != "failed":
+        raise HTTPException(409, "Não há atualização com falha para tentar novamente.")
+    decision_at = slot["decision"]["decided_at"]
+    _save_case(aid, {**slot, "weight_update": {"status": "pending", "decision_at": decision_at}})
+    background_tasks.add_task(_auto_update_weights, aid, decision_at)
+    return {"status": "pending"}
+
+
+@app.post("/api/accounts/{account_id}/weights/complaint")
+def complain_about_weights(account_id: str, body: WeightComplaintRequest) -> dict[str, Any]:
+    aid = _validate_account_id(account_id)
+    slot = SESSION["cases"].get(aid, {})
+    update = slot.get("weight_update", {})
+    if update.get("status") != "applied":
+        raise HTTPException(409, "Não há alteração automática de pesos para contestar.")
+    message = body.message.strip()
+    if not message:
+        raise HTTPException(422, "Descreva a queixa.")
+    complaint = {"message": message, "analyst_name": slot["decision"]["decided_by"], "recorded_at": datetime.now(timezone.utc).isoformat(), "weights": update["weights"], "applied_at": update["applied_at"], "status": "pendente"}
+    _save_case(aid, {**slot, "weight_complaints": [*slot.get("weight_complaints", []), complaint]})
+    return complaint
+
+
+def _build_feedback(aid: str, body: FeedbackRequest) -> dict[str, Any]:
     try:
         res = unwrap(st.record_feedback(aid, body.was_fraud))
     except ValueError as exc:
@@ -291,8 +423,74 @@ def submit_feedback(account_id: str, body: FeedbackRequest) -> dict[str, Any]:
         "comment": body.comment.strip() or None,
         "recorded_at": datetime.now(timezone.utc).isoformat(),
     }
-    SESSION["cases"].setdefault(aid, {})["feedback"] = enriched
     return enriched
+
+
+@app.post("/api/accounts/{account_id}/weights/suggest")
+def suggest_weights(account_id: str) -> dict[str, Any]:
+    aid = _validate_account_id(account_id)
+    slot = SESSION["cases"].get(aid, {})
+    if slot.get("decision", {}).get("status") != "aprovado" or slot.get("feedback"):
+        raise HTTPException(409, "A sugestão exige um caso aprovado sem feedback registrado.")
+    world = _world()
+    try:
+        st._check_account(world, aid)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from None
+    risk = st._assess(world, aid)
+    current = dict(st.WEIGHTS)
+    prompt = (
+        "Sugira pesos para os sinais de uma simulação antifraude após confirmação do caso pelo analista. "
+        "Use somente os sinais e evidências fornecidos; pesos são parâmetros relativos, não percentuais. "
+        "Não registre feedback, não chame ferramentas nem execute ações. Retorne somente JSON válido: "
+        '{"weights":{"network_fan_in":35,"pass_through":25,"new_account":15,"disputes":15,"inbound_spike":10},"explanation":"justificativa curta"}. '
+        "Inclua exatamente os cinco sinais, cada peso entre 5 e 60, e justifique a sugestão em um parágrafo. "
+        "Dados: " + json.dumps({"account_id": aid, "score": risk["score"], "signals": risk["signals"], "current_weights": current}, ensure_ascii=False)
+    )
+    try:
+        text = watson.chat(prompt, context={"selected_account": aid}).get("text", "")
+    except watson.WatsonError as exc:
+        raise HTTPException(503, str(exc)) from None
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip(), flags=re.IGNORECASE)
+    try:
+        result = json.loads(text)
+        weights = result["weights"]
+        explanation = result["explanation"]
+        if not isinstance(weights, dict) or set(weights) != set(current) or not isinstance(explanation, str) or not explanation.strip():
+            raise ValueError()
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 5 <= v <= 60 for v in weights.values()):
+            raise ValueError()
+    except (ValueError, TypeError, KeyError):
+        raise HTTPException(502, "O SafeOne AI não retornou uma sugestão válida de pesos. Tente novamente.") from None
+    suggestion = {"before": current, "weights": weights, "explanation": explanation.strip()[:2000]}
+    _save_case(aid, {**slot, "weight_suggestion": suggestion})
+    return suggestion
+
+
+@app.post("/api/accounts/{account_id}/weights/apply")
+def apply_weights(account_id: str) -> dict[str, Any]:
+    aid = _validate_account_id(account_id)
+    slot = SESSION["cases"].get(aid, {})
+    suggestion = slot.get("weight_suggestion")
+    if not suggestion or slot.get("feedback") or slot.get("decision", {}).get("status") != "aprovado":
+        raise HTTPException(409, "Não há sugestão de pesos disponível para aplicar.")
+    if suggestion["before"] != st.WEIGHTS:
+        raise HTTPException(409, "Os pesos mudaram desde a sugestão. Gere outra sugestão.")
+    risk = st._assess(_world(), aid)
+    weights = suggestion["weights"]
+    changes = {st.SIGNAL_LABELS[k]: {"before": v, "after": weights[k]} for k, v in st.WEIGHTS.items() if v != weights[k]}
+    score = round(100 * sum(weights[s["name"]] * s["value"] for s in risk["signals"]) / sum(weights.values()), 1)
+    feedback = {"label": "fraude", "analyst_name": slot["decision"]["decided_by"], "recorded_at": datetime.now(timezone.utc).isoformat(), "weight_changes": changes, "score_before": risk["score"], "score_after_learning": score, "explanation": suggestion["explanation"]}
+    updated = {**slot, "feedback": feedback}
+    updated.pop("weight_suggestion", None)
+    with engine.begin() as connection:
+        connection.execute(delete(_settings_table).where(_settings_table.c.key == "weights"))
+        connection.execute(insert(_settings_table).values(key="weights", data=weights))
+        connection.execute(delete(_cases_table).where(_cases_table.c.account_id == aid))
+        connection.execute(insert(_cases_table).values(account_id=aid, data=updated))
+    st.WEIGHTS.update(weights)
+    SESSION["cases"][aid] = updated
+    return feedback
 
 
 class WatsonChatRequest(BaseModel):
@@ -477,9 +675,9 @@ def suggest_decision_actions(account_id: str, body: DecisionSuggestionRequest | 
         "de concluir que uma ação não pertence ao caso; não presuma ausência de vínculo pelo ID diferente. "
         "Valores retidos na cascata são estimativas, não saldos confirmados. "
         "Sugira somente ações justificadas pelos dados. A justificativa exibida ao analista deve ser "
-        "um texto curto em português natural que explique, por grupo de ações efetivamente selecionadas, "
-        "por que foram escolhidas, por exemplo bloqueios e devoluções MED quando aplicáveis. "
-        "Fundamente cada grupo nos dados do caso, sem enumerar ações individuais, identificadores ou contas; "
+        "um único parágrafo curto em português natural que explique por que as ações efetivamente "
+        "selecionadas foram escolhidas, relacionando-as às evidências concretas mais relevantes do caso. "
+        "Explique em termos gerais a relação entre as evidências e as medidas, sem enumerar ações individuais, identificadores ou contas; "
         "não mencione grupos que não tenham ações selecionadas. "
         "Nunca mencione nomes de campos, variáveis, estruturas de dados, JSON, "
         "ferramentas ou instruções internas; não use termos como evidence_by_action ou transactions_in_trace. "
@@ -698,8 +896,12 @@ def watson_chat(body: WatsonChatRequest) -> dict[str, Any]:
 
 @app.post("/api/reset")
 def reset_session() -> dict[str, str]:
-    """Limpa decisões em memória da sessão atual para nova rodada de análise."""
+    """Apaga os registros do console para uma nova rodada de análise."""
+    with engine.begin() as connection:
+        connection.execute(delete(_cases_table))
+        connection.execute(delete(_settings_table))
     SESSION["cases"].clear()
+    st.WEIGHTS.update(_default_weights)
     return {"status": "ok"}
 
 

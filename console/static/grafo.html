@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Grafo de vínculos · SafeOne</title>
   <link rel="stylesheet" href="/static/styles.css">
-  <link rel="stylesheet" href="/static/grafo.css?v=17">
+  <link rel="stylesheet" href="/static/grafo.css?v=23">
 </head>
 <body class="graph-page">
   <header class="topbar graph-header">
@@ -41,9 +41,6 @@
 
       <!-- Painel da Fila Priorizada -->
       <div class="qpanel" id="panel-queue">
-        <div class="panel-caption">
-          Alertas abertos na janela recente (Score &ge; 60), ordenados por criticidade e risco de evasão.
-        </div>
         <div class="case-queue-list" id="case-queue-list"></div>
 
         <div class="Shortcuts-box">
@@ -116,7 +113,7 @@
       </div>
       <div class="graph-canvas graph-empty" id="graph-canvas" aria-live="polite">Selecione uma conta na lateral para visualizar o grafo.</div>
       <div class="graph-bottom-bar">
-        <div class="graph-hint">Role para ampliar ou reduzir · Segure a rodinha para mover · Clique em um nó para destacá-lo</div>
+        <div class="graph-hint">Role para ampliar ou reduzir · Segure o scroll para mover · Clique para destacar · Clique direito no nó para abrir seu grafo</div>
       </div>
       <!-- Chat com o agente SafeOne no watsonx Orchestrate -->
       <section class="watson-panel" id="watson-panel" aria-label="Chat com o SafeOne AI" hidden>
@@ -162,9 +159,9 @@
       <div class="context-body inspector-scroll" id="context-body" aria-live="polite"></div>
     </aside>
   </div>
-  <script src="/static/viz-graph.js"></script>
+  <script src="/static/viz-graph.js?v=2"></script>
   <script src="/static/viz-timeline.js"></script>
-  <script src="/static/grafo.js?v=19"></script>
-  <script src="/static/watson.js?v=2"></script>
+  <script src="/static/grafo.js?v=31"></script>
+  <script src="/static/watson.js?v=3"></script>
 </body>
 </html>

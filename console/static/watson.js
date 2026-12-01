@@ -296,6 +296,6 @@
     if (ev.target.closest("[data-watson-clear]")) grafo()?.clearHighlight();
   });
 
-  // Mantém o rótulo "conta em foco" do painel em dia quando o analista clica no grafo
-  document.addEventListener("click", () => setTimeout(() => !panel.hidden && updateTarget(), 0));
+  // Acompanha mudanças de conta após o carregamento do grafo e ao selecionar um nó.
+  document.addEventListener("safeone:account-change", updateTarget);
 })();
